@@ -1,0 +1,20 @@
+# PlatformIO
+.pio/
+firmware/.pio/
+
+# Android / Gradle
+android/.gradle/
+android/.kotlin/
+android/.idea/
+android/local.properties
+android/**/build/
+*.apk
+*.aab
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# OS
+.DS_Store

@@ -1,0 +1,21 @@
+# Üçüncü taraf bileşenler
+
+Bu proje aşağıdaki açık kaynak bileşenleri içerir veya kullanır:
+
+## Vendored (kaynak koda dahil)
+
+- **esploader** (`android/esploader`)
+  - Kaynak: https://github.com/xerootg/AndroidEspTools
+  - Lisans: GNU General Public License v3.0
+  - Açıklama: esptool seri bootloader protokolünün Kotlin portu.
+    Yerel projeye uyarlanmıştır (modül yapısı ve bağımlılıklar değiştirildi).
+
+## Gradle/PlatformIO bağımlılıkları
+
+- Arduino-ESP32 (LGPL-2.1)
+- NimBLE-Arduino (Apache-2.0)
+- ArduinoJson (MIT)
+- usb-serial-for-android (bkz. proje lisansı)
+- AndroidX / Jetpack Compose (Apache-2.0)
+
+Dağıtılan her bileşenin kendi lisans metni geçerlidir.

@@ -1,0 +1,1 @@
+# Uygulamaya özel ProGuard kuralları
