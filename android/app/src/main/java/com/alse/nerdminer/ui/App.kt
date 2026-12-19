@@ -61,8 +61,11 @@ import com.alse.nerdminer.BleClient
 import com.alse.nerdminer.BleDevice
 import com.alse.nerdminer.BleState
 import com.alse.nerdminer.MinerStats
+import com.alse.nerdminer.PoolApi
+import com.alse.nerdminer.PoolLive
 import com.alse.nerdminer.formatDiff
 import com.alse.nerdminer.formatUptime
+import kotlinx.coroutines.delay
 import java.util.Locale
 
 private fun requiredBlePermissions(): Array<String> =
@@ -376,6 +379,9 @@ private fun StatsScreen(
             }
         }
         item {
+            PoolLiveCard()
+        }
+        item {
             Card(Modifier.fillMaxWidth()) {
                 Column(
                     Modifier.padding(14.dp),
@@ -395,6 +401,102 @@ private fun StatsScreen(
         }
         item {
             SettingsCard(stats = stats, message = message, onSend = onSend)
+        }
+    }
+}
+
+private fun fmtHashRate(hs: Double): String = when {
+    hs >= 1e18 -> String.format(Locale.US, "%.2f EH/s", hs / 1e18)
+    hs >= 1e15 -> String.format(Locale.US, "%.2f PH/s", hs / 1e15)
+    hs >= 1e12 -> String.format(Locale.US, "%.2f TH/s", hs / 1e12)
+    hs >= 1e9 -> String.format(Locale.US, "%.2f GH/s", hs / 1e9)
+    hs >= 1e6 -> String.format(Locale.US, "%.2f MH/s", hs / 1e6)
+    hs > 0 -> String.format(Locale.US, "%.0f H/s", hs)
+    else -> "—"
+}
+
+private fun fmtBig(d: Double): String = when {
+    d >= 1e12 -> String.format(Locale.US, "%.2f T", d / 1e12)
+    d >= 1e9 -> String.format(Locale.US, "%.2f G", d / 1e9)
+    d >= 1e6 -> String.format(Locale.US, "%.2f M", d / 1e6)
+    d > 0 -> String.format(Locale.US, "%.2f", d)
+    else -> "—"
+}
+
+/** Havuzun kendi REST API'sinden çekilen canlı ağ/havuz bilgileri. */
+@Composable
+private fun PoolLiveCard() {
+    var live by remember { mutableStateOf<PoolLive?>(null) }
+    var err by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var updated by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            try {
+                live = PoolApi.fetch()
+                err = null
+                updated = java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date())
+            } catch (e: Exception) {
+                err = e.message ?: e.toString()
+            }
+            loading = false
+            delay(30_000)
+        }
+    }
+
+    val d = live
+    Card(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Havuz Canlı Veri", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "solobtc.nmminer.com",
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (d == null) {
+                Text(
+                    if (loading) "Havuz bilgileri çekiliyor…"
+                    else "Havuz bilgisi alınamadı: ${err ?: "bilinmeyen"}",
+                    fontSize = 13.sp,
+                )
+            } else {
+                Text("Blok yüksekliği: ${d.blockHeight}  (sonraki: ${d.nextHeight})", fontSize = 13.sp)
+                Text(
+                    "Ağ zorluğu: ${fmtBig(d.networkDifficulty)}  ·  bits: ${d.bits}",
+                    fontSize = 13.sp,
+                )
+                Text("Ağ hashrate: ${fmtHashRate(d.networkHashPs)}", fontSize = 13.sp)
+                Text("Havuz hashrate: ${fmtHashRate(d.poolHashRate)}", fontSize = 13.sp)
+                Text(
+                    "Havuzda madenci: ${d.totalMiners}  ·  bekleyen tx: ${d.pooledTx}",
+                    fontSize = 13.sp,
+                )
+                Text(
+                    "Havuzda bulunan blok: ${d.blocksFound}  ·  ücret: " +
+                        String.format(Locale.US, "%.2f%%", d.fee),
+                    fontSize = 13.sp,
+                )
+                Text("Sonraki blok zorluğu: ${fmtBig(d.nextDifficulty)}", fontSize = 13.sp)
+                Text(
+                    "Güncelleme: $updated (30 sn'de bir)",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (err != null && d != null) {
+                Text(
+                    "Yenileme hatası: $err",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
     }
 }
