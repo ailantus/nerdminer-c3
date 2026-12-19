@@ -35,8 +35,8 @@ static void copy_str(char *dst, size_t cap, const char *src) {
 
 void config_defaults() {
   memset(&g_config, 0, sizeof(g_config));
-  copy_str(g_config.poolHost, sizeof(g_config.poolHost), "solo.homeminingitalia.org");
-  g_config.poolPort = 3340;
+  copy_str(g_config.poolHost, sizeof(g_config.poolHost), "54.215.229.72");
+  g_config.poolPort = 3333;
   copy_str(g_config.poolPass, sizeof(g_config.poolPass), "x");
   g_config.miningEnabled = true;
   g_runtimeMining = true;
