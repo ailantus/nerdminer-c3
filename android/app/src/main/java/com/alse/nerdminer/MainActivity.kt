@@ -5,6 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import com.alse.nerdminer.ui.NerdMinerApp
 import com.alse.nerdminer.ui.NerdMinerTheme
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private lateinit var ble: BleClient
@@ -12,6 +14,19 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ble = BleClient(applicationContext)
+        // Havuz API'sine ilk erişimi başlangıçta dene (logcat: PoolApi)
+        MainScope().launch {
+            try {
+                val miners = PoolApi.fetchMiners()
+                android.util.Log.i("PoolApi", "ön test OK: çalışan cihaz=$miners")
+            } catch (e: Exception) {
+                android.util.Log.e(
+                    "PoolApi",
+                    "ön test başarısız: ${e.javaClass.simpleName}: ${e.message}",
+                    e,
+                )
+            }
+        }
         setContent {
             NerdMinerTheme {
                 NerdMinerApp(ble)
