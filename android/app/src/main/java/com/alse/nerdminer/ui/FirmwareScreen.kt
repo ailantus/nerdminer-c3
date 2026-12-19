@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.LinearProgressIndicator
@@ -25,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -89,6 +91,7 @@ fun FirmwareScreen(modifier: Modifier = Modifier) {
     var fileUri by remember { mutableStateOf<Uri?>(null) }
     var fileName by remember { mutableStateOf("Gömülü firmware (firmware.bin)") }
     var firmwareAsset by remember { mutableStateOf<ByteArray?>(null) }
+    var showResetConfirm by remember { mutableStateOf(false) }
 
     val logFlow = remember { MutableStateFlow("") }
     val logText by logFlow.collectAsState()
@@ -193,6 +196,16 @@ fun FirmwareScreen(modifier: Modifier = Modifier) {
                 appendLog("Gönderme hatası: ${e.message}\n")
             }
         }
+    }
+
+    fun resetDevice() {
+        if (transport == null) {
+            appendLog("Önce bir porta bağlayın\n")
+            return
+        }
+        sendCommand("reset")
+        appendLog("Fabrika ayarlarına dönülüyor, cihaz yeniden başlatılacak...\n")
+        if (!monitorActive) toggleMonitor()
     }
 
     fun flashFirmware() {
@@ -369,6 +382,46 @@ fun FirmwareScreen(modifier: Modifier = Modifier) {
                     ) { Text(if (flashing) "Yükleniyor..." else "Firmware Yükle") }
                 }
             }
+
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Cihazı Sıfırla", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text(
+                        "Fabrika ayarlarına döndürür: WiFi, cüzdan, havuz ve madencilik " +
+                            "ayarları varsayılanlara döner, cihaz yeniden başlatılır.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        onClick = { showResetConfirm = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Fabrika Ayarlarına Dön") }
+                }
+            }
+        }
+
+        if (showResetConfirm) {
+            AlertDialog(
+                onDismissRequest = { showResetConfirm = false },
+                title = { Text("Cihazı sıfırla?") },
+                text = {
+                    Text(
+                        "WiFi, cüzdan, havuz ve madencilik ayarları fabrika varsayılanlarına " +
+                            "dönecek. Bu işlem geri alınamaz. Devam edilsin mi?",
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showResetConfirm = false
+                            resetDevice()
+                        },
+                    ) { Text("Sıfırla", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showResetConfirm = false }) { Text("Vazgeç") }
+                },
+            )
         }
 
         Card(Modifier.fillMaxWidth()) {
