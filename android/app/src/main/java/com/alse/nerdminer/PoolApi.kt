@@ -16,15 +16,35 @@ import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 
 /**
- * Havuzun REST API'sinden canlı veri: havuzda çalışan cihaz sayısı.
+ * Havuzun REST API'sinden canlı veri: BTC adresine göre havuzda çalışan cihazlar.
+ *
+ *   GET /api/client/{btcAddress}
+ *     -> {"bestDifficulty":..,"workersCount":5,
+ *         "workers":[{"sessionId","name","bestDifficulty","hashRate","startTime","lastSeen"}, ..]}
  *
  * Birincil erişim doğrudan havuz IPs'i üzerinden:
- *   https://54.215.229.72/api/pool   (Host: solobtc.nmminer.com başlığı ile)
+ *   https://54.215.229.72/api/client/{addr}   (Host: solobtc.nmminer.com başlığı ile)
  *
  * IP üzerinden Traefik kendi varsayılan (self-signed) sertifikasını sunduğu için
  * bu yolda sertifika doğrulaması gevşetilir; IP çalışmazsa otomatik olarak
  * `https://solobtc.nmminer.com` (aynı sunucu) denenir.
  */
+data class PoolWorker(
+    val sessionId: String,
+    val name: String,
+    val bestDifficulty: Double,
+    val hashRate: Double,
+    val startTime: String,
+    val lastSeen: String,
+)
+
+data class PoolClient(
+    val address: String,
+    val bestDifficulty: Double,
+    val workersCount: Int,
+    val workers: List<PoolWorker>,
+)
+
 object PoolApi {
     const val IP = "54.215.229.72"
     const val HOST = "solobtc.nmminer.com"
@@ -82,8 +102,39 @@ object PoolApi {
             }
         }
 
-    /** Havuzda o an çalışan (bağlı) cihaz sayısı. */
-    suspend fun fetchMiners(): Int = withContext(Dispatchers.IO) {
-        get("/api/pool").optInt("totalMiners", 0)
+    /** Hem sayı hem "0.52" gibi metin gelen alanlar için güvenli okuma. */
+    private fun JSONObject.num(name: String): Double = when (val v = opt(name)) {
+        is Number -> v.toDouble()
+        is String -> v.toDoubleOrNull() ?: 0.0
+        else -> 0.0
+    }
+
+    /** Havuzda verilen BTC adresine bağlı (çalışan) cihazlar. */
+    suspend fun fetchWorkers(address: String): PoolClient = withContext(Dispatchers.IO) {
+        val root = get("/api/client/$address")
+        val list = root.optJSONArray("workers")
+        val workers = buildList {
+            if (list != null) {
+                for (i in 0 until list.length()) {
+                    val w = list.optJSONObject(i) ?: continue
+                    add(
+                        PoolWorker(
+                            sessionId = w.optString("sessionId"),
+                            name = w.optString("name"),
+                            bestDifficulty = w.num("bestDifficulty"),
+                            hashRate = w.num("hashRate"),
+                            startTime = w.optString("startTime"),
+                            lastSeen = w.optString("lastSeen"),
+                        ),
+                    )
+                }
+            }
+        }
+        PoolClient(
+            address = address,
+            bestDifficulty = root.num("bestDifficulty"),
+            workersCount = root.optInt("workersCount", workers.size),
+            workers = workers,
+        )
     }
 }

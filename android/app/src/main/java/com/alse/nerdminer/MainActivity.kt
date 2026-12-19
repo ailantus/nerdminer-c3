@@ -17,8 +17,13 @@ class MainActivity : ComponentActivity() {
         // Havuz API'sine ilk erişimi başlangıçta dene (logcat: PoolApi)
         MainScope().launch {
             try {
-                val miners = PoolApi.fetchMiners()
-                android.util.Log.i("PoolApi", "ön test OK: çalışan cihaz=$miners")
+                val client = PoolApi.fetchWorkers(
+                    "bc1qqzv96u7mlps8ys6ungluvxwljgxl589yy420wk",
+                )
+                android.util.Log.i(
+                    "PoolApi",
+                    "ön test OK: adres=${client.address} çalışan cihaz=${client.workersCount}",
+                )
             } catch (e: Exception) {
                 android.util.Log.e(
                     "PoolApi",

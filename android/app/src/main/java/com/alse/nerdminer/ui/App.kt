@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -63,6 +64,7 @@ import com.alse.nerdminer.BleDevice
 import com.alse.nerdminer.BleState
 import com.alse.nerdminer.MinerStats
 import com.alse.nerdminer.PoolApi
+import com.alse.nerdminer.PoolClient
 import com.alse.nerdminer.formatDiff
 import com.alse.nerdminer.formatUptime
 import kotlinx.coroutines.delay
@@ -380,7 +382,7 @@ private fun StatsScreen(
             }
         }
         item {
-            PoolLiveCard()
+            PoolLiveCard(address = stats.address)
         }
         item {
             Card(Modifier.fillMaxWidth()) {
@@ -406,18 +408,48 @@ private fun StatsScreen(
     }
 }
 
-/** Havuzun kendi API'sinden çekilen canlı veri: havuzda çalışan cihaz sayısı. */
+private fun fmtHashRate(hs: Double): String = when {
+    hs >= 1e18 -> String.format(Locale.US, "%.2f EH/s", hs / 1e18)
+    hs >= 1e15 -> String.format(Locale.US, "%.2f PH/s", hs / 1e15)
+    hs >= 1e12 -> String.format(Locale.US, "%.2f TH/s", hs / 1e12)
+    hs >= 1e9 -> String.format(Locale.US, "%.2f GH/s", hs / 1e9)
+    hs >= 1e6 -> String.format(Locale.US, "%.2f MH/s", hs / 1e6)
+    hs > 0 -> String.format(Locale.US, "%.0f H/s", hs)
+    else -> "—"
+}
+
+/** "2026-12-19T08:49:03.745Z" -> "12 sn önce" gibi göreli süre. */
+private fun relTime(iso: String): String {
+    if (iso.isBlank()) return "—"
+    return try {
+        val t = java.time.Instant.parse(iso)
+        val s = java.time.Duration.between(t, java.time.Instant.now()).seconds
+        when {
+            s < 0 -> "şimdi"
+            s < 60 -> "${s} sn önce"
+            s < 3600 -> "${s / 60} dk önce"
+            s < 86400 -> "${s / 3600} sa önce"
+            else -> "${s / 86400} gün önce"
+        }
+    } catch (_: Exception) {
+        iso
+    }
+}
+
+/** Havuzun kendi API'sinden çekilen canlı veri: BTC adresine bağlı çalışan cihazlar. */
 @Composable
-private fun PoolLiveCard() {
+private fun PoolLiveCard(address: String) {
     val scope = rememberCoroutineScope()
-    var miners by remember { mutableStateOf<Int?>(null) }
+    val defaultWallet = "bc1qqzv96u7mlps8ys6ungluvxwljgxl589yy420wk"
+    val tracked = address.ifBlank { defaultWallet }
+    var client by remember { mutableStateOf<PoolClient?>(null) }
     var err by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var updated by remember { mutableStateOf("") }
 
     suspend fun load() {
         try {
-            miners = PoolApi.fetchMiners()
+            client = PoolApi.fetchWorkers(tracked)
             err = null
             updated = java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date())
         } catch (e: Exception) {
@@ -427,21 +459,21 @@ private fun PoolLiveCard() {
         loading = false
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(tracked) {
         while (true) {
             load()
             delay(30_000)
         }
     }
 
-    val count = miners
+    val c = client
     Card(Modifier.fillMaxWidth()) {
         Column(
             Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Havuz", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("Havuz Cihazlarım", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Spacer(Modifier.weight(1f))
                 Text(
                     "54.215.229.72",
@@ -449,9 +481,14 @@ private fun PoolLiveCard() {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            Text(
+                "Adres: $tracked",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             when {
-                count != null -> Text(
-                    "Çalışan cihaz: $count",
+                c != null -> Text(
+                    "Havuzda çalışan cihaz: ${c.workersCount}",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -461,14 +498,64 @@ private fun PoolLiveCard() {
                     fontSize = 13.sp,
                 )
             }
-            if (count != null) {
+            if (c != null) {
+                if (c.workers.isEmpty()) {
+                    Text(
+                        "Bu adreste şu an havuzda çalışan cihaz yok.",
+                        fontSize = 13.sp,
+                    )
+                } else {
+                    Text(
+                        "Adresin en iyi zorluğu: ${formatDiff(c.bestDifficulty)}",
+                        fontSize = 13.sp,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    c.workers.forEach { w ->
+                        Card(
+                            Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            ),
+                        ) {
+                            Column(
+                                Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        w.name.ifBlank { "worker" },
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    Text(
+                                        w.sessionId,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Text(
+                                    "Hashrate: ${fmtHashRate(w.hashRate)} · " +
+                                        "En iyi: ${formatDiff(w.bestDifficulty)}",
+                                    fontSize = 12.sp,
+                                )
+                                Text(
+                                    "Son görülme: ${relTime(w.lastSeen)} · " +
+                                        "Başlangıç: ${relTime(w.startTime)}",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
                 Text(
                     "Güncelleme: $updated (30 sn'de bir)",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (err != null && count == null) {
+            if (err != null && c == null) {
                 TextButton(
                     onClick = {
                         loading = true
