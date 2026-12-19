@@ -46,6 +46,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +67,7 @@ import com.alse.nerdminer.PoolLive
 import com.alse.nerdminer.formatDiff
 import com.alse.nerdminer.formatUptime
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 private fun requiredBlePermissions(): Array<String> =
@@ -426,6 +428,7 @@ private fun fmtBig(d: Double): String = when {
 /** Havuzun kendi REST API'sinden çekilen canlı ağ/havuz bilgileri. */
 @Composable
 private fun PoolLiveCard() {
+    val scope = rememberCoroutineScope()
     var live by remember { mutableStateOf<PoolLive?>(null) }
     var err by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -438,7 +441,7 @@ private fun PoolLiveCard() {
                 err = null
                 updated = java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date())
             } catch (e: Exception) {
-                err = e.message ?: e.toString()
+                err = "${e.javaClass.simpleName}: ${e.message ?: "?"}"
             }
             loading = false
             delay(30_000)
@@ -466,6 +469,25 @@ private fun PoolLiveCard() {
                     else "Havuz bilgisi alınamadı: ${err ?: "bilinmeyen"}",
                     fontSize = 13.sp,
                 )
+                if (!loading) {
+                    TextButton(
+                        onClick = {
+                            loading = true
+                            err = null
+                            scope.launch {
+                                try {
+                                    live = PoolApi.fetch()
+                                    err = null
+                                    updated = java.text.SimpleDateFormat("HH:mm:ss", Locale.US)
+                                        .format(java.util.Date())
+                                } catch (e: Exception) {
+                                    err = "${e.javaClass.simpleName}: ${e.message ?: "?"}"
+                                }
+                                loading = false
+                            }
+                        },
+                    ) { Text("Tekrar Dene") }
+                }
             } else {
                 Text("Blok yüksekliği: ${d.blockHeight}  (sonraki: ${d.nextHeight})", fontSize = 13.sp)
                 Text(

@@ -36,12 +36,16 @@ object PoolApi {
             connectTimeout = 6000
             readTimeout = 6000
             requestMethod = "GET"
+            setRequestProperty("User-Agent", "NerdMinerBLE/1.0 (Android)")
+            instanceFollowRedirects = true
         }
         try {
             val code = conn.responseCode
             if (code != HttpURLConnection.HTTP_OK) throw IOException("HTTP $code")
             val text = conn.inputStream.bufferedReader().use { it.readText() }
             return JSONObject(text)
+        } catch (e: IOException) {
+            throw IOException("$path: ${e.message ?: e.javaClass.simpleName}")
         } finally {
             conn.disconnect()
         }
