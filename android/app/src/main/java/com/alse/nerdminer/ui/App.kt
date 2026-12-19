@@ -442,6 +442,7 @@ private fun PoolLiveCard() {
                 updated = java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date())
             } catch (e: Exception) {
                 err = "${e.javaClass.simpleName}: ${e.message ?: "?"}"
+                android.util.Log.e("PoolApi", "çekim hatası: $err", e)
             }
             loading = false
             delay(30_000)

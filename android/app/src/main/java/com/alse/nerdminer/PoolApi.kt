@@ -3,6 +3,7 @@ package com.alse.nerdminer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import android.util.Log
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -33,8 +34,9 @@ object PoolApi {
 
     private fun get(path: String): JSONObject {
         val conn = (URL(BASE + path).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 6000
-            readTimeout = 6000
+            // Havuz API'si telefondan ~6 sn sürebiliyor; zaman aşımını geniş tut.
+            connectTimeout = 10000
+            readTimeout = 20000
             requestMethod = "GET"
             setRequestProperty("User-Agent", "NerdMinerBLE/1.0 (Android)")
             instanceFollowRedirects = true
@@ -45,6 +47,7 @@ object PoolApi {
             val text = conn.inputStream.bufferedReader().use { it.readText() }
             return JSONObject(text)
         } catch (e: IOException) {
+            Log.e("PoolApi", "$path başarısız: ${e.javaClass.simpleName}: ${e.message}", e)
             throw IOException("$path: ${e.message ?: e.javaClass.simpleName}")
         } finally {
             conn.disconnect()
