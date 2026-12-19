@@ -122,11 +122,35 @@ uint32_t stratum_blocks() { return s_blocks; }
 // WiFi
 // ---------------------------------------------------------------------------
 
+static void wifi_event(WiFiEvent_t event, arduino_event_info_t info) {
+  switch (event) {
+    case ARDUINO_EVENT_WIFI_STA_CONNECTED:
+      Serial.println("[wifi] AP'ye bağlandı (associasyon tamam)");
+      break;
+    case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:
+      Serial.printf("[wifi] bağlantı kesildi: reason=%d status=%d\n",
+                    info.wifi_sta_disconnected.reason, (int)WiFi.status());
+      break;
+    case ARDUINO_EVENT_WIFI_STA_GOT_IP:
+      Serial.printf("[wifi] IP alındı: %s\n", WiFi.localIP().toString().c_str());
+      break;
+    default:
+      break;
+  }
+}
+
+static bool s_wifiEventReg = false;
+
 static void wifi_ensure() {
   if (WiFi.status() == WL_CONNECTED)
     return;
   if (!g_config.wifiSsid[0])
     return;
+
+  if (!s_wifiEventReg) {
+    s_wifiEventReg = true;
+    WiFi.onEvent(wifi_event);
+  }
 
   static uint32_t last = 0;
   if (millis() - last < 15000)
@@ -137,7 +161,8 @@ static void wifi_ensure() {
   // BLE ile birlikte çalışırken WiFi modem sleep zorunludur (ESP32-C3 coex).
   WiFi.setSleep(true);
   WiFi.begin(g_config.wifiSsid, g_config.wifiPass);
-  Serial.printf("[wifi] '%s' ağına bağlanılıyor...\n", g_config.wifiSsid);
+  Serial.printf("[wifi] '%s' ağına bağlanılıyor... (status=%d)\n", g_config.wifiSsid,
+                (int)WiFi.status());
 }
 
 // ---------------------------------------------------------------------------
