@@ -26,6 +26,22 @@ Nordic UART Service (NUS) ile cihaz ve havuz bilgilerini JSON olarak paylaşır.
 | RGB LED | GPIO8 (WS2812) |
 | Düğme | GPIO9 (BOOT) |
 
+### Diğer hedefler
+
+| Ortam | Hedef | LED | Düğme | BLE |
+|---|---|---|---|---|
+| `esp32-c3-super-mini` | ESP32-C3 Super Mini | GPIO8 (WS2812) | GPIO9 | var |
+| `esp32dev` | Klasik ESP32 (ESP32-D0WD, 4 MB) | GPIO2 (düz LED) | GPIO0 (BOOT) | var |
+| `esp8266` | ESP8266 (ESP-12E / NodeMCU, 4 MB) | GPIO2 | GPIO0 | **yok** |
+
+ESP8266'da Bluetooth donanımı olmadığı için BLE bağlantısı da yoktur: cihaz
+uygulama tarafından görünmez, tüm yapılandırma seri konsol üzerinden yapılır
+(`wifi`, `pool`, `addr`, `start/stop`, `apply`, `stats`, `scan`, `bench`).
+Ayarlar ESP32'de NVS `cfg` bölümünde, ESP8266'da EEPROM'da (sihirli sayı + CRC)
+saklanır. Görev (FreeRTOS task) yerine `loop()` içinde `stratum_tick()` /
+`miner_tick()` çağrılır; madencilik her turda sınırlı sayıda hash üreterek WiFi
+ve TCP işlemlerine fırsat verir.
+
 ## Derleme ve yükleme
 
 PlatformIO ile:
