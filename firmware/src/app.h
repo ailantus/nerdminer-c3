@@ -7,8 +7,22 @@
 
 #define FW_VERSION "1.0.0"
 #define BLE_DEVICE_NAME "NerdMiner-C3"
-#define LED_PIN 8
+
+// Pinler hedefe göre: ESP32-C3 SuperMini adresli RGB (WS2812) + buton,
+// klasik ESP32 devkit düz LED + BOOT butonu. Build bayrağıyla ezilebilir.
+#if defined(CONFIG_IDF_TARGET_ESP32C3) || defined(ESP32C3)
+#define LED_PIN 8          // WS2812 veri pini
 #define BUTTON_PIN 9
+#define LED_IS_RGB 1
+#elif defined(CONFIG_IDF_TARGET_ESP32)
+#define LED_PIN 2          // devkit üzerindeki düz LED
+#define BUTTON_PIN 0       // BOOT butonu
+#define LED_IS_RGB 0
+#else
+#define LED_PIN 2
+#define BUTTON_PIN 0
+#define LED_IS_RGB 0
+#endif
 #define MAX_MERKLE_BRANCHES 16
 
 // Bir stratum işi (job) için madencilikte gereken her şey.

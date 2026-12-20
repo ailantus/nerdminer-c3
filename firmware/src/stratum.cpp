@@ -122,24 +122,29 @@ uint32_t stratum_blocks() { return s_blocks; }
 // WiFi
 // ---------------------------------------------------------------------------
 
+static bool s_wifiEventReg = false;
+static volatile bool s_wifiAttempt = false;
+static volatile uint32_t s_wifiBeginMs = 0;
+
 static void wifi_event(WiFiEvent_t event, arduino_event_info_t info) {
   switch (event) {
     case ARDUINO_EVENT_WIFI_STA_CONNECTED:
       Serial.println("[wifi] AP'ye bağlandı (associasyon tamam)");
       break;
     case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:
+      // Deneme sona erdi: yeni bir begin'ye izin ver.
+      s_wifiAttempt = false;
       Serial.printf("[wifi] bağlantı kesildi: reason=%d status=%d\n",
                     info.wifi_sta_disconnected.reason, (int)WiFi.status());
       break;
     case ARDUINO_EVENT_WIFI_STA_GOT_IP:
+      s_wifiAttempt = false;
       Serial.printf("[wifi] IP alındı: %s\n", WiFi.localIP().toString().c_str());
       break;
     default:
       break;
   }
 }
-
-static bool s_wifiEventReg = false;
 
 static void wifi_ensure() {
   if (WiFi.status() == WL_CONNECTED)
@@ -152,10 +157,15 @@ static void wifi_ensure() {
     WiFi.onEvent(wifi_event);
   }
 
-  static uint32_t last = 0;
-  if (millis() - last < 15000)
+  uint32_t now = millis();
+  // Devam eden bir deneme varsa onu bölme (WiFi.begin() çağrısı "sta is
+  // connecting" hatası veriyor ve el sıkışmayı iptal ediyor).
+  if (s_wifiAttempt && now - s_wifiBeginMs < 45000)
     return;
-  last = millis();
+  if (now - s_wifiBeginMs < 4000)
+    return;
+  s_wifiAttempt = true;
+  s_wifiBeginMs = now;
 
   WiFi.mode(WIFI_STA);
   // BLE ile birlikte çalışırken WiFi modem sleep zorunludur (ESP32-C3 coex).

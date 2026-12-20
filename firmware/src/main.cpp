@@ -142,6 +142,15 @@ static void serial_console() {
   }
 }
 
+static void led_write(uint8_t r, uint8_t g, uint8_t b) {
+#if LED_IS_RGB
+  neopixelWrite(LED_PIN, r, g, b);
+#else
+  // Düz LED: herhangi bir renk varsa yak.
+  digitalWrite(LED_PIN, (r | g | b) ? HIGH : LOW);
+#endif
+}
+
 static void led_update() {
   if (millis() - s_ledMs < 400)
     return;
@@ -164,7 +173,7 @@ static void led_update() {
   } else {
     b = 30; // mavi: durdu
   }
-  neopixelWrite(LED_PIN, r, g, b);
+  led_write(r, g, b);
 }
 
 static void button_update() {
@@ -197,7 +206,10 @@ void setup() {
 
   config_load();
   pinMode(BUTTON_PIN, INPUT_PULLUP);
-  neopixelWrite(LED_PIN, 0, 0, 0);
+#if !LED_IS_RGB
+  pinMode(LED_PIN, OUTPUT);
+#endif
+  led_write(0, 0, 0);
 
   Serial.printf("\nNerdMiner-C3 BTC Lottery v%s\n", FW_VERSION);
   Serial.printf("[sys] MAC: %s  heap: %u\n", WiFi.macAddress().c_str(), (unsigned)ESP.getFreeHeap());
