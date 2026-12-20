@@ -2,6 +2,8 @@
 #include "app.h"
 
 void stratum_start();
+// ESP8266: loop() tarafından her turda çağrılır (görev yok).
+void stratum_tick();
 bool stratum_connected();
 double stratum_difficulty();
 bool stratum_get_job(MiningJob *out);

@@ -2,14 +2,19 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
-#include <WiFi.h>
-#include <freertos/FreeRTOS.h>
-#include <freertos/queue.h>
-#include <freertos/semphr.h>
+#include "wifi_compat.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(ESP8266)
+#include "rtos_compat.h"
+#else
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <freertos/semphr.h>
+#endif
 
 #include "sha256.h"
 
@@ -122,10 +127,13 @@ uint32_t stratum_blocks() { return s_blocks; }
 // WiFi
 // ---------------------------------------------------------------------------
 
+#if !defined(ESP8266)
 static bool s_wifiEventReg = false;
+#endif
 static volatile bool s_wifiAttempt = false;
 static volatile uint32_t s_wifiBeginMs = 0;
 
+#if !defined(ESP8266)
 static void wifi_event(WiFiEvent_t event, arduino_event_info_t info) {
   switch (event) {
     case ARDUINO_EVENT_WIFI_STA_CONNECTED:
@@ -145,17 +153,37 @@ static void wifi_event(WiFiEvent_t event, arduino_event_info_t info) {
       break;
   }
 }
+#endif // !ESP8266
 
 static void wifi_ensure() {
+#if defined(ESP8266)
+  // ESP8266'da olay dinleyicisi imzası farklı olduğundan durum değişimini
+  // buradan günlüğe yazıyoruz.
+  static uint32_t s_lastSt = 0xFFFFFFFFu;
+  uint32_t st = (uint32_t)WiFi.status();
+  if (st != s_lastSt) {
+    if (st == (uint32_t)WL_CONNECTED) {
+      s_wifiAttempt = false;
+      Serial.printf("[wifi] IP alındı: %s\n", WiFi.localIP().toString().c_str());
+    } else if (s_lastSt == (uint32_t)WL_CONNECTED) {
+      s_wifiAttempt = false;
+      Serial.printf("[wifi] bağlantı kesildi: status=%d\n", (int)st);
+    }
+    s_lastSt = st;
+  }
+#endif
+
   if (WiFi.status() == WL_CONNECTED)
     return;
   if (!g_config.wifiSsid[0])
     return;
 
+#if !defined(ESP8266)
   if (!s_wifiEventReg) {
     s_wifiEventReg = true;
     WiFi.onEvent(wifi_event);
   }
+#endif
 
   uint32_t now = millis();
   // Devam eden bir deneme varsa onu bölme (WiFi.begin() çağrısı "sta is
@@ -197,8 +225,13 @@ static bool pool_connect() {
     return false;
 
   Serial.printf("[pool] %s:%u bağlanılıyor...\n", g_config.poolHost, g_config.poolPort);
+#if defined(ESP8266)
+  s_client.setTimeout(5000);  // ESP8266'da milisaniye
+  if (!s_client.connect(g_config.poolHost, g_config.poolPort)) {
+#else
   s_client.setTimeout(30);
   if (!s_client.connect(g_config.poolHost, g_config.poolPort, 8000)) {
+#endif
     Serial.println("[pool] TCP bağlantısı kurulamadı");
     s_nextConnectMs = millis() + 5000;
     return false;
@@ -473,40 +506,50 @@ static void drain_shares() {
 // Görev
 // ---------------------------------------------------------------------------
 
-static void stratum_task(void *) {
-  for (;;) {
-    wifi_ensure();
+static void stratum_step() {
+  wifi_ensure();
 
-    bool wifiUp = (WiFi.status() == WL_CONNECTED);
-    if (!wifiUp) {
-      if (s_client.connected())
-        s_client.stop();
+  bool wifiUp = (WiFi.status() == WL_CONNECTED);
+  if (!wifiUp) {
+    if (s_client.connected())
+      s_client.stop();
+    s_linkUp = false;
+    s_authorized = false;
+  } else {
+    if (!s_client.connected()) {
       s_linkUp = false;
       s_authorized = false;
-    } else {
-      if (!s_client.connected()) {
+      pool_connect();
+    }
+    if (s_client.connected()) {
+      pool_poll();
+      drain_shares();
+      if (millis() - s_lastRxMs > 180000) {
+        Serial.println("[pool] 3 dakika veri yok, bağlantı yenileniyor");
+        s_client.stop();
         s_linkUp = false;
         s_authorized = false;
-        pool_connect();
-      }
-      if (s_client.connected()) {
-        pool_poll();
-        drain_shares();
-        if (millis() - s_lastRxMs > 180000) {
-          Serial.println("[pool] 3 dakika veri yok, bağlantı yenileniyor");
-          s_client.stop();
-          s_linkUp = false;
-          s_authorized = false;
-          s_nextConnectMs = millis() + 2000;
-        }
+        s_nextConnectMs = millis() + 2000;
       }
     }
+  }
+}
+
+#if defined(ESP8266)
+void stratum_tick() { stratum_step(); }
+#else
+static void stratum_task(void *) {
+  for (;;) {
+    stratum_step();
     vTaskDelay(pdMS_TO_TICKS(10));
   }
 }
+#endif
 
 void stratum_start() {
   s_jobMux = xSemaphoreCreateMutex();
   s_shareQ = xQueueCreate(8, sizeof(ShareResult));
+#if !defined(ESP8266)
   xTaskCreate(stratum_task, "stratum", 6144, nullptr, 2, nullptr);
+#endif
 }

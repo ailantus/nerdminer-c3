@@ -1,13 +1,19 @@
 #include "app.h"
 
-#include <Preferences.h>
-#include <WiFi.h>
-#include <esp_partition.h>
-#include <nvs.h>
-#include <nvs_flash.h>
+#include "wifi_compat.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(ESP8266)
+#include <EEPROM.h>
+#include "rtos_compat.h"
+#else
+#include <Preferences.h>
+#include <esp_partition.h>
+#include <nvs.h>
+#include <nvs_flash.h>
+#endif
 
 Config g_config;
 volatile bool g_runtimeMining = false;
@@ -42,6 +48,7 @@ void config_defaults() {
   g_runtimeMining = true;
 }
 
+#if !defined(ESP8266)
 #define CFG_PART "cfg"
 
 // "cfg" bölümü varsa onu kullan; yoksa varsayılan NVS'ye düş.
@@ -65,6 +72,67 @@ static void nvs_report(const char *where) {
     Serial.printf("[cfg] nvs init(%s, %s)=%d (%s)\n", where, part ? part : "default", (int)e,
                   esp_err_to_name(e));
 }
+#endif // !ESP8266
+
+#if defined(ESP8266)
+
+// ESP8266'da Preferences/NVS yok; yapılandırma EEPROM'a (flash) ham yapı
+// olarak + sihirli sayı ve CRC ile yazılır.
+#define CFG_MAGIC 0x4E434D31u  // "NCM1"
+#define CFG_EEPROM_SIZE 512
+
+static uint32_t cfg_crc(const Config &c) {
+  const uint8_t *p = reinterpret_cast<const uint8_t *>(&c);
+  uint32_t h = 2166136261u;  // FNV-1a
+  for (size_t i = 0; i < sizeof(Config); i++) {
+    h ^= p[i];
+    h *= 16777619u;
+  }
+  return h;
+}
+
+void config_load() {
+  config_defaults();
+  EEPROM.begin(CFG_EEPROM_SIZE);
+  uint32_t magic = 0, crc = 0;
+  EEPROM.get(0, magic);
+  EEPROM.get(4, crc);
+  if (magic == CFG_MAGIC) {
+    Config c;
+    EEPROM.get(8, c);
+    if (crc == cfg_crc(c)) {
+      g_config = c;
+      Serial.println("[cfg] EEPROM'dan yüklendi");
+    } else {
+      Serial.println("[cfg] EEPROM CRC hatası, varsayılanlar kullanılıyor");
+    }
+  } else {
+    Serial.println("[cfg] EEPROM'da kayıt yok, varsayılanlar kullanılıyor");
+  }
+  EEPROM.end();
+  g_runtimeMining = g_config.miningEnabled;
+  s_bootMs = millis();
+  Serial.printf("[cfg] yüklendi: ssid='%s' pool=%s:%u addr='%s' mining=%d\n",
+                g_config.wifiSsid, g_config.poolHost, g_config.poolPort,
+                g_config.btcAddress, g_config.miningEnabled ? 1 : 0);
+}
+
+void config_save() {
+  EEPROM.begin(CFG_EEPROM_SIZE);
+  EEPROM.put(0, (uint32_t)CFG_MAGIC);
+  EEPROM.put(4, cfg_crc(g_config));
+  EEPROM.put(8, g_config);
+  bool ok = EEPROM.commit();
+  EEPROM.end();
+  if (!ok) {
+    Serial.println("[cfg] EEPROM yazma hatası!");
+    return;
+  }
+  Serial.printf("[cfg] kaydedildi: ssid='%s' pool=%s:%u addr='%s'\n", g_config.wifiSsid,
+                g_config.poolHost, g_config.poolPort, g_config.btcAddress);
+}
+
+#else // ESP32 / ESP32-C3
 
 void config_load() {
   config_defaults();
@@ -123,6 +191,8 @@ void config_save() {
   Serial.printf("[cfg] kaydedildi: ssid='%s' pool=%s:%u addr='%s'\n", g_config.wifiSsid,
                 g_config.poolHost, g_config.poolPort, g_config.btcAddress);
 }
+
+#endif // ESP8266 / ESP32
 
 void app_request_reboot() { g_rebootRequest = true; }
 
@@ -184,7 +254,11 @@ AppSnapshot app_snapshot() {
   portEXIT_CRITICAL(&s_mux);
 
   o.uptimeSec = (millis() - s_bootMs) / 1000;
+#if defined(ESP8266)
+  o.temperature = 0;  // ESP8266'da dahili sıcaklık sensörü yok
+#else
   o.temperature = temperatureRead();
+#endif
   o.wifiConnected = (WiFi.status() == WL_CONNECTED);
   o.rssi = o.wifiConnected ? (int8_t)WiFi.RSSI() : 0;
   if (o.wifiConnected) {

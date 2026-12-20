@@ -3,14 +3,20 @@
 #include <Arduino.h>
 #include <math.h>
 #include <string.h>
+
+#if defined(ESP8266)
+#include <esp8266_peri.h>  // RANDOM_REG32
+#include "rtos_compat.h"
+#else
 #include <esp_random.h>
+#endif
 
 #include "sha256.h"
 #include "stratum.h"
 
 // Bitcoin header'ının ilk 64 byte'ı iş bazında sabittir (midstate).
 // Her nonce için yalnızca 2 SHA-256 sıkıştırması gerekir.
-static TaskHandle_t s_task = nullptr;
+
 static volatile uint32_t s_bestTop = 0xFFFFFFFFu;
 
 // Hash'i Bitcoin'in gösterim sırasına (little-endian sayı) çevirmeden,
@@ -46,6 +52,14 @@ static double hash_difficulty(const uint32_t h[8]) {
   return (65535.0 * 1208925819614629174706176.0) / d; // 65535 * 2^80
 }
 
+static inline uint32_t rand_u32() {
+#if defined(ESP8266)
+  return RANDOM_REG32;
+#else
+  return esp_random();
+#endif
+}
+
 static void queue_share(const MiningJob &job, uint32_t nonce, double diff, bool block) {
   ShareResult sr;
   memset(&sr, 0, sizeof(sr));
@@ -60,7 +74,19 @@ static void queue_share(const MiningJob &job, uint32_t nonce, double diff, bool 
     Serial.println("[miner] pay kuyruğu dolu, pay atlandı");
 }
 
-static void mine_job(const MiningJob &job) {
+// ---------------------------------------------------------------------------
+// İş hazırlığı: midstate ve sabit bloklar (iş başına bir kez hesaplanır)
+// ---------------------------------------------------------------------------
+
+static MiningJob s_job;      // üzerinde çalışılan iş
+static bool s_ready = false; // job_prepare çağrıldı mı
+static uint32_t s_nonce = 0;
+static uint32_t s_mid[8];
+static uint8_t s_blk2[64];
+static uint8_t s_blk3[64];
+static uint8_t s_shareTarget[32];
+
+static void job_prepare(const MiningJob &job) {
   uint8_t header[80];
   memcpy(header, &job.version, 4);
   memcpy(header + 4, job.prevhash, 32);
@@ -69,65 +95,98 @@ static void mine_job(const MiningJob &job) {
   memcpy(header + 72, &job.nbits, 4);
   memset(header + 76, 0, 4);
 
-  uint32_t mid[8];
-  sha256_init(mid);
-  sha256_compress(mid, header); // ilk 64 byte
+  sha256_init(s_mid);
+  sha256_compress(s_mid, header); // ilk 64 byte
 
   // İkinci blok: header[64..79] + padding (80 byte = 640 bit)
-  uint8_t blk2[64];
-  memcpy(blk2, header + 64, 16);
-  blk2[16] = 0x80;
-  memset(blk2 + 17, 0, 47);
-  blk2[62] = 0x02;
-  blk2[63] = 0x80;
+  memcpy(s_blk2, header + 64, 16);
+  s_blk2[16] = 0x80;
+  memset(s_blk2 + 17, 0, 47);
+  s_blk2[62] = 0x02;
+  s_blk2[63] = 0x80;
 
   // İkinci SHA-256'nın girdisi 32 byte: 32 + padding (256 bit)
-  uint8_t blk3[64];
-  memset(blk3, 0, sizeof(blk3));
-  blk3[32] = 0x80;
-  blk3[62] = 0x01;
-  blk3[63] = 0x00;
+  memset(s_blk3, 0, sizeof(s_blk3));
+  s_blk3[32] = 0x80;
+  s_blk3[62] = 0x01;
+  s_blk3[63] = 0x00;
 
-  uint8_t shareTarget[32];
-  target_from_difficulty(stratum_difficulty(), shareTarget);
+  target_from_difficulty(stratum_difficulty(), s_shareTarget);
 
-  uint32_t nonce = esp_random();
-  uint32_t seq = job.seq;
+  s_job = job;
+  s_nonce = rand_u32();
+  s_ready = true;
+}
 
-  while (g_runtimeMining && stratum_connected() && stratum_job_seq() == seq) {
-    for (int i = 0; i < 1024; i++) {
-      uint32_t n = nonce++;
-      memcpy(blk2 + 12, &n, 4);
+// Verilen sayıda hash üretir. İş her çağrı başında hazırlanmış olmalıdır.
+static void mine_chunk(uint32_t count) {
+  const MiningJob &job = s_job;
 
-      uint32_t s1[8];
-      memcpy(s1, mid, sizeof(s1));
-      sha256_compress(s1, blk2);
+  for (uint32_t i = 0; i < count; i++) {
+    uint32_t n = s_nonce++;
+    memcpy(s_blk2 + 12, &n, 4);
 
-      for (int j = 0; j < 8; j++) {
-        uint32_t v = s1[j];
-        blk3[4 * j] = (uint8_t)(v >> 24);
-        blk3[4 * j + 1] = (uint8_t)(v >> 16);
-        blk3[4 * j + 2] = (uint8_t)(v >> 8);
-        blk3[4 * j + 3] = (uint8_t)v;
-      }
+    uint32_t s1[8];
+    memcpy(s1, s_mid, sizeof(s1));
+    sha256_compress(s1, s_blk2);
 
-      uint32_t s2[8];
-      sha256_init(s2);
-      sha256_compress(s2, blk3);
-
-      uint32_t top = __builtin_bswap32(s2[7]);
-      if (top < s_bestTop) {
-        s_bestTop = top;
-        app_set_best(hash_difficulty(s2));
-      }
-
-      if (hash_le_cmp(s2, job.block_target) <= 0) {
-        queue_share(job, n, hash_difficulty(s2), true);
-      } else if (hash_le_cmp(s2, shareTarget) <= 0) {
-        queue_share(job, n, hash_difficulty(s2), false);
-      }
+    for (int j = 0; j < 8; j++) {
+      uint32_t v = s1[j];
+      s_blk3[4 * j] = (uint8_t)(v >> 24);
+      s_blk3[4 * j + 1] = (uint8_t)(v >> 16);
+      s_blk3[4 * j + 2] = (uint8_t)(v >> 8);
+      s_blk3[4 * j + 3] = (uint8_t)v;
     }
-    app_add_hashes(1024);
+
+    uint32_t s2[8];
+    sha256_init(s2);
+    sha256_compress(s2, s_blk3);
+
+    uint32_t top = __builtin_bswap32(s2[7]);
+    if (top < s_bestTop) {
+      s_bestTop = top;
+      app_set_best(hash_difficulty(s2));
+    }
+
+    if (hash_le_cmp(s2, job.block_target) <= 0) {
+      queue_share(job, n, hash_difficulty(s2), true);
+    } else if (hash_le_cmp(s2, s_shareTarget) <= 0) {
+      queue_share(job, n, hash_difficulty(s2), false);
+    }
+  }
+  app_add_hashes(count);
+}
+
+#if defined(ESP8266)
+
+// ESP8266'da görev yok: her tick'te sınırlı sayıda hash üretilir ki WiFi ve
+// bekleyen TCP işlemleri aksamasın.
+void miner_tick() {
+  MiningJob job;
+  if (!g_runtimeMining || !stratum_get_job(&job)) {
+    s_ready = false;
+    return;
+  }
+  if (!s_ready || job.seq != s_job.seq) {
+    job_prepare(job);
+    Serial.printf("[miner] yeni iş: %s (hedef diff: %.6f)\n", job.job_id,
+                  stratum_difficulty());
+  }
+  if (!g_runtimeMining || !stratum_connected() || stratum_job_seq() != s_job.seq)
+    return;
+  mine_chunk(1024);
+}
+
+void miner_start() { /* görev yok, miner_tick() loop() tarafından çağrılır */ }
+
+#else // ESP32 / ESP32-C3
+
+static TaskHandle_t s_task = nullptr;
+
+static void mine_job(const MiningJob &job) {
+  job_prepare(job);
+  while (g_runtimeMining && stratum_connected() && stratum_job_seq() == s_job.seq) {
+    mine_chunk(1024);
     vTaskDelay(1); // BLE/WiFi ve idle görevlerine CPU ver
   }
 }
@@ -152,3 +211,5 @@ static void miner_task(void *) {
 void miner_start() {
   xTaskCreate(miner_task, "miner", 4096, nullptr, 1, &s_task);
 }
+
+#endif // ESP8266

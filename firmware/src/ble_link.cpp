@@ -1,3 +1,18 @@
+#if defined(ESP8266)
+
+// ESP8266'da Bluetooth donanımı yok: BLE arayüzü tamamen devre dışı.
+// Yapılandırma seri konsol üzerinden yapılır.
+#include <Arduino.h>
+
+#include "ble_link.h"
+
+void ble_send_stats_now() {}
+void ble_start() {
+  Serial.println("[ble] ESP8266: BLE yok - yapılandırmayı seri konsoldan yapın");
+}
+
+#else // ESP32 / ESP32-C3
+
 #include "ble_link.h"
 
 #include <Arduino.h>
@@ -292,3 +307,5 @@ void ble_start() {
   xTaskCreate(ble_task, "ble", 4096, nullptr, 1, &s_task);
   Serial.println("[ble] NUS reklamı başladı: " BLE_DEVICE_NAME);
 }
+
+#endif // ESP8266

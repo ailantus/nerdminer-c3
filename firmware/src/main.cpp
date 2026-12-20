@@ -1,5 +1,5 @@
 #include <Arduino.h>
-#include <WiFi.h>
+#include "wifi_compat.h"
 
 #include "app.h"
 #include "ble_link.h"
@@ -94,8 +94,13 @@ static void handle_serial_line(const char *line) {
     Serial.println("WiFi taranıyor...");
     int n = WiFi.scanNetworks();
     for (int i = 0; i < n; i++) {
+#if defined(ESP8266)
+      Serial.printf("  %-32s %4d dBm  kanal %2d  %s\n", WiFi.SSID(i).c_str(), WiFi.RSSI(i),
+                    WiFi.channel(i), WiFi.encryptionType(i) == ENC_TYPE_NONE ? "açık" : "şifreli");
+#else
       Serial.printf("  %-32s %4d dBm  kanal %2d  %s\n", WiFi.SSID(i).c_str(), WiFi.RSSI(i),
                     WiFi.channel(i), WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? "açık" : "şifreli");
+#endif
     }
     if (n == 0)
       Serial.println("  ağ bulunamadı");
@@ -223,6 +228,12 @@ void loop() {
   serial_console();
   led_update();
   button_update();
+
+#if defined(ESP8266)
+  // Görev yok: stratum ve madenci her turda sırayla ilerler.
+  stratum_tick();
+  miner_tick();
+#endif
 
   if (g_rebootRequest) {
     if (!s_rebootAt)
