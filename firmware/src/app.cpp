@@ -41,9 +41,13 @@ static void copy_str(char *dst, size_t cap, const char *src) {
 
 void config_defaults() {
   memset(&g_config, 0, sizeof(g_config));
-  copy_str(g_config.poolHost, sizeof(g_config.poolHost), "54.215.229.72");
+  copy_str(g_config.poolHost, sizeof(g_config.poolHost), "bch.solo.mineshop.eu");
   g_config.poolPort = 3333;
   copy_str(g_config.poolPass, sizeof(g_config.poolPass), "x");
+  copy_str(g_config.btcAddress, sizeof(g_config.btcAddress),
+           "bitcoincash:qp7ldgzv5j0arax4whfvsx6v54n3v4cunq0y490tqj");
+  copy_str(g_config.wifiSsid, sizeof(g_config.wifiSsid), "ONAT");
+  // WiFi şifresi bilinçli olarak gömülmedi (depo herkese açık); BLE/seri ile bir kez girilir.
   g_config.miningEnabled = true;
   g_runtimeMining = true;
 }

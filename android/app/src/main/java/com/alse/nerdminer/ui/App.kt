@@ -574,17 +574,18 @@ private fun SettingsCard(
     message: String?,
     onSend: (String) -> Unit,
 ) {
-    val defaultWallet = "bc1qqzv96u7mlps8ys6ungluvxwljgxl589yy420wk"
+    val defaultWallet = "bitcoincash:qp7ldgzv5j0arax4whfvsx6v54n3v4cunq0y490tqj"
     val poolOptions = listOf(
+        "bch.solo.mineshop.eu" to "3333",
         "solo.homeminingitalia.org" to "3340",
         "solobtc.nmminer.com" to "3333",
     )
     val poolParts = stats.pool.split(":")
-    var ssid by remember { mutableStateOf(stats.ssid) }
+    var ssid by remember { mutableStateOf(stats.ssid.ifBlank { "ONAT" }) }
     var wifiPass by remember { mutableStateOf("") }
     var address by remember { mutableStateOf(stats.address.ifBlank { defaultWallet }) }
     var poolHost by remember { mutableStateOf(poolParts.getOrNull(0) ?: "") }
-    var poolPort by remember { mutableStateOf(poolParts.getOrNull(1) ?: "3340") }
+    var poolPort by remember { mutableStateOf(poolParts.getOrNull(1) ?: "3333") }
 
     Card(Modifier.fillMaxWidth()) {
         Column(
@@ -637,7 +638,7 @@ private fun SettingsCard(
             FilterChip(
                 selected = address == defaultWallet,
                 onClick = { address = defaultWallet },
-                label = { Text("bc1qqzv…420wk", fontSize = 11.sp) },
+                label = { Text("qp7ldg…90tqj", fontSize = 11.sp) },
             )
             Button(
                 onClick = { onSend("addr $address") },
