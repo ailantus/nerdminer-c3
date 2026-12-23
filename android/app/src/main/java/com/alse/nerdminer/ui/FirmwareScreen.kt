@@ -90,6 +90,7 @@ fun FirmwareScreen(modifier: Modifier = Modifier) {
     var offsetHex by remember { mutableStateOf("10000") }
     var fileUri by remember { mutableStateOf<Uri?>(null) }
     var fileName by remember { mutableStateOf("Gömülü firmware (firmware.bin)") }
+    var embeddedAsset by remember { mutableStateOf("firmware.bin") }
     var firmwareAsset by remember { mutableStateOf<ByteArray?>(null) }
     var showResetConfirm by remember { mutableStateOf(false) }
 
@@ -106,12 +107,16 @@ fun FirmwareScreen(modifier: Modifier = Modifier) {
 
     LaunchedEffect(Unit) {
         refreshPorts()
+    }
+
+    LaunchedEffect(embeddedAsset) {
         withContext(Dispatchers.IO) {
             try {
-                val bytes = context.assets.open("firmware.bin").readBytes()
+                val bytes = context.assets.open(embeddedAsset).readBytes()
                 firmwareAsset = bytes
-                appendLog("Gömülü firmware hazır: ${bytes.size} byte\n")
+                appendLog("Gömülü firmware hazır: $embeddedAsset (${bytes.size} byte)\n")
             } catch (e: Exception) {
+                firmwareAsset = null
                 appendLog("Gömülü firmware bulunamadı: ${e.message}\n")
             }
         }
@@ -226,7 +231,7 @@ fun FirmwareScreen(modifier: Modifier = Modifier) {
                         firmwareAsset ?: throw IOException("Gömülü firmware yok")
                     }
                     val offset = offsetHex.trim().removePrefix("0x").toLong(16)
-                    val name = if (fileUri != null) fileName else "firmware.bin"
+                    val name = if (fileUri != null) fileName else embeddedAsset
                     appendLog("Firmware: $name (${data.size} byte), offset 0x${offset.toString(16)}\n")
 
                     val logger = object : EspLog {
@@ -277,7 +282,7 @@ fun FirmwareScreen(modifier: Modifier = Modifier) {
     ) {
         Text("USB / Firmware", style = MaterialTheme.typography.titleLarge)
         Text(
-            "ESP32-C3'ü USB-OTG kablosuyla telefona bağlayın. Buradan seri konsol " +
+            "ESP32 / ESP32-C3'ü USB-OTG kablosuyla telefona bağlayın. Buradan seri konsol " +
                 "komutları gönderebilir ve firmware yükleyebilirsiniz.",
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -370,7 +375,29 @@ fun FirmwareScreen(modifier: Modifier = Modifier) {
                             onClick = { filePicker.launch(arrayOf("*/*")) },
                         ) { Text("Dosya Seç") }
                     }
-                    Text(fileName, fontSize = 12.sp)
+                    Text("Gömülü firmware seç:", fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            "firmware.bin" to "ESP32",
+                            "firmware_c3.bin" to "ESP32-C3",
+                        ).forEach { (asset, label) ->
+                            if (embeddedAsset == asset) {
+                                Button(onClick = {
+                                    embeddedAsset = asset
+                                    fileUri = null
+                                }) { Text(label) }
+                            } else {
+                                OutlinedButton(onClick = {
+                                    embeddedAsset = asset
+                                    fileUri = null
+                                }) { Text(label) }
+                            }
+                        }
+                    }
+                    Text(
+                        if (fileUri != null) fileName else "Gömülü firmware ($embeddedAsset)",
+                        fontSize = 12.sp,
+                    )
                     LinearProgressIndicator(
                         progress = { progress },
                         modifier = Modifier.fillMaxWidth(),
