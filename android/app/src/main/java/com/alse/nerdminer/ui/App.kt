@@ -9,8 +9,10 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,7 +20,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -49,9 +53,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -126,8 +132,9 @@ fun NerdMinerApp(ble: BleClient) {
     var httpStats by remember { mutableStateOf<MinerStats?>(null) }
     var httpError by remember { mutableStateOf<String?>(null) }
     var httpScanning by remember { mutableStateOf(false) }
-    var httpFound by remember { mutableStateOf<List<Pair<String, MinerStats>>>(emptyList()) }
+    var httpFound by remember { mutableStateOf<List<HttpMinerClient.FoundCard>>(emptyList()) }
     val httpScope = rememberCoroutineScope()
+    val httpFoundLatest = rememberUpdatedState(httpFound)
 
     LaunchedEffect(httpConnected) {
         if (!httpConnected) return@LaunchedEffect
@@ -140,6 +147,18 @@ fun NerdMinerApp(ble: BleClient) {
                 httpError = "Cihaza ulaşılamadı: $httpIp (aynı WiFi'de misiniz?)"
             }
             delay(3000)
+        }
+    }
+
+    // Bulunan kartlar listesi canlı kalsın: 3 saniyede bir /stats yenilenir.
+    LaunchedEffect(httpConnected, httpScanning) {
+        if (httpConnected || httpScanning) return@LaunchedEffect
+        while (true) {
+            delay(3000)
+            val cur = httpFoundLatest.value
+            if (!httpConnected && !httpScanning && cur.isNotEmpty()) {
+                httpFound = HttpMinerClient.refreshFound(cur)
+            }
         }
     }
 
@@ -278,198 +297,249 @@ private fun ScanScreen(
     onHttpIpChange: (String) -> Unit = {},
     httpError: String? = null,
     httpScanning: Boolean = false,
-    httpFound: List<Pair<String, MinerStats>> = emptyList(),
+    httpFound: List<HttpMinerClient.FoundCard> = emptyList(),
     onHttpSelect: (String) -> Unit = {},
     onHttpConnect: () -> Unit = {},
     onHttpAutoFind: () -> Unit = {},
 ) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("WiFi ile takip (ESP8266 / NodeMCU)", fontWeight = FontWeight.Bold)
-            Text(
-                "BLE'siz kartlarda kartın IP adresini yazın veya Otomatik Bul ile ağda tarayın.",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = httpIp,
-                    onValueChange = onHttpIpChange,
-                    label = { Text("Kart IP") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(8.dp))
-                Button(onClick = onHttpConnect, enabled = httpIp.isNotBlank() && !httpScanning) {
-                    Text("Bağlan")
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = onHttpAutoFind, enabled = !httpScanning) {
-                    Text(if (httpScanning) "Taranıyor…" else "Otomatik Bul (ağı tara)")
-                }
-                if (httpScanning) {
-                    Spacer(Modifier.width(8.dp))
+    // Tüm ekran tek bir LazyColumn içindedir: hem uzun listeler hem de alt kısımlar
+    // rahatça aşağı kaydırılarak görülebilir.
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        // 1) WiFi / HTTP takip kartı
+        item(key = "http-card") {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("WiFi ile takip (ESP8266 / NodeMCU)", fontWeight = FontWeight.Bold)
                     Text(
-                        "Kart aranıyor…",
+                        "BLE'siz kartlarda kartın IP adresini yazın veya Otomatik Bul ile ağda tarayın.",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = httpIp,
+                            onValueChange = onHttpIpChange,
+                            label = { Text("Kart IP") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Button(onClick = onHttpConnect, enabled = httpIp.isNotBlank() && !httpScanning) {
+                            Text("Bağlan")
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(onClick = onHttpAutoFind, enabled = !httpScanning) {
+                            Text(if (httpScanning) "Taranıyor…" else "Otomatik Bul (ağı tara)")
+                        }
+                        if (httpScanning) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Kart aranıyor…",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (httpError != null) {
+                        Text(httpError, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                    }
                 }
             }
-            if (httpError != null) {
-                Text(httpError, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
-            }
-            if (httpFound.isNotEmpty()) {
+        }
+
+        // 2) WiFi ile bulunan kartlar (3 saniyede bir canlı güncellenir)
+        if (httpFound.isNotEmpty()) {
+            item(key = "http-header") {
                 Text(
-                    "Bulunan kartlar (${httpFound.size}) – bağlanmak için dokunun:",
+                    "WiFi ile bulunan kartlar (${httpFound.size}) – canlı veri · bağlanmak için dokunun:",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                for ((ip, st) in httpFound) {
-                    Card(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable { onHttpSelect(ip) },
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        ),
-                    ) {
-                        Column(Modifier.padding(12.dp)) {
-                            Text(
-                                buildString {
-                                    append(ip)
-                                    if (st.chip.isNotEmpty()) append(" · ${st.chip}")
-                                    if (st.mac.isNotEmpty()) append(" · ${st.mac}")
-                                },
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                            )
-                            Text(
-                                buildString {
-                                    append(st.stateLabel)
-                                    append(" · ")
-                                    append(String.format(Locale.US, "%.1f", st.hashrateKh))
-                                    append(" kH/s · pay ${st.valids}/${st.shares}")
-                                    if (st.pool.isNotEmpty()) append(" · ${st.pool}")
-                                },
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+            }
+            items(httpFound, key = { "http-${it.ip}" }) { card ->
+                HttpFoundCard(card = card, onSelect = onHttpSelect)
+            }
+        }
+
+        // 3) BLE tarama düğmesi
+        item(key = "ble-scan") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = onScan, enabled = !scanning) {
+                    Text(if (scanning) "Taranıyor…" else "Tara")
+                }
+                if (state is BleState.Error) {
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        state.message,
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 13.sp,
+                    )
                 }
             }
         }
-    }
-    Spacer(Modifier.height(16.dp))
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Button(onClick = onScan, enabled = !scanning) {
-            Text(if (scanning) "Taranıyor…" else "Tara")
+
+        // 4) BLE cihaz listesi
+        if (devices.isEmpty()) {
+            item(key = "ble-empty") {
+                if (scanning) {
+                    InfoCard("Taranıyor… kartlar listelenecek.")
+                } else {
+                    InfoCard("Henüz cihaz bulunamadı. Kart açıkken “Tara”ya basın.")
+                }
+            }
+        } else {
+            item(key = "ble-header") {
+                Text(
+                    "BLE ile bulunan kartlar (${devices.size}) – bağlanmak için dokunun:",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            items(devices, key = { "ble-${it.address}" }) { device ->
+                BleDeviceCard(device = device, onConnect = onConnect)
+            }
         }
-        if (state is BleState.Error) {
-            Spacer(Modifier.width(12.dp))
+    }
+}
+
+@Composable
+private fun HttpFoundCard(card: HttpMinerClient.FoundCard, onSelect: (String) -> Unit) {
+    val st = card.stats
+    Card(
+        Modifier
+            .fillMaxWidth()
+            .clickable { onSelect(card.ip) },
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        ),
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (card.online) Color(0xFF2ECC71) else MaterialTheme.colorScheme.error)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    buildString {
+                        append(card.ip)
+                        if (st.chip.isNotEmpty()) append(" · ${st.chip}")
+                        if (st.mac.isNotEmpty()) append(" · ${st.mac}")
+                    },
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                )
+            }
             Text(
-                state.message,
-                color = MaterialTheme.colorScheme.error,
-                fontSize = 13.sp,
+                buildString {
+                    append(st.stateLabel)
+                    append(" · ")
+                    append(String.format(Locale.US, "%.1f", st.hashrateKh))
+                    append(" kH/s · pay ${st.valids}/${st.shares} (red ${st.rejects})")
+                },
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                buildString {
+                    if (st.pool.isNotEmpty()) append(st.pool)
+                    append(" · ${st.rssi} dBm · ")
+                    append(String.format(Locale.US, "%.0f", st.temperature))
+                    append("°C · ")
+                    if (card.online) {
+                        append("canlı ")
+                        append(java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date(card.lastUpdate)))
+                    } else {
+                        append("çevrimdışı – son veri")
+                    }
+                },
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
-    Spacer(Modifier.height(16.dp))
-    if (devices.isEmpty()) {
-        if (scanning) {
-            InfoCard("Taranıyor… kartlar listelenecek.")
-        } else {
-            InfoCard("Henüz cihaz bulunamadı. Kart açıkken “Tara”ya basın.")
-        }
-    } else {
-        Text(
-            "Bulunan kartlar (${devices.size}) – bağlanmak için dokunun:",
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(8.dp))
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+}
+
+@Composable
+private fun BleDeviceCard(device: BleDevice, onConnect: (BleDevice) -> Unit) {
+    Card(
+        Modifier
+            .fillMaxWidth()
+            .clickable { onConnect(device) },
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        ),
+    ) {
+        Row(
+            Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            items(devices, key = { it.address }) { device ->
-                Card(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable { onConnect(device) },
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    ),
-                ) {
-                    Row(
-                        Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                imageVector = when (device.mining) {
-                                    true -> Icons.Default.CheckCircle
-                                    false -> Icons.Default.Close
-                                    null -> Icons.Default.Info
-                                },
-                                contentDescription = when (device.mining) {
-                                    true -> "Madencilik açık"
-                                    false -> "Madencilik kapalı"
-                                    null -> "Durum bilinmiyor"
-                                },
-                                tint = when (device.mining) {
-                                    true -> Color(0xFF2ECC71)
-                                    false -> MaterialTheme.colorScheme.error
-                                    null -> MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                            Text(
-                                when (device.mining) {
-                                    true -> "ON"
-                                    false -> "OFF"
-                                    null -> "?"
-                                },
-                                fontSize = 10.sp,
-                            )
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "${device.name} · ${device.address} · ${device.rssi} dBm",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                            )
-                            Text(
-                                buildString {
-                                    append(
-                                        when (device.mining) {
-                                            true -> "Madencilik yapıyor"
-                                            false -> "Madencilik kapalı"
-                                            null -> "Durum bilinmiyor"
-                                        }
-                                    )
-                                    if (device.poolConnected) append(" · Havuz bağlı")
-                                    else append(" · Havuz yok")
-                                    if (device.wifiConnected) append(" · WiFi bağlı")
-                                    when (device.configured) {
-                                        true -> append(" · Cüzdan ayarlı")
-                                        false -> append(" · Cüzdan yok")
-                                        null -> {}
-                                    }
-                                    append(
-                                        " · son ${((System.currentTimeMillis() - device.lastSeen) / 1000).coerceAtLeast(0)} sn"
-                                    )
-                                },
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Text("Bağlan", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(
+                    imageVector = when (device.mining) {
+                        true -> Icons.Default.CheckCircle
+                        false -> Icons.Default.Close
+                        null -> Icons.Default.Info
+                    },
+                    contentDescription = when (device.mining) {
+                        true -> "Madencilik açık"
+                        false -> "Madencilik kapalı"
+                        null -> "Durum bilinmiyor"
+                    },
+                    tint = when (device.mining) {
+                        true -> Color(0xFF2ECC71)
+                        false -> MaterialTheme.colorScheme.error
+                        null -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+                Text(
+                    when (device.mining) {
+                        true -> "ON"
+                        false -> "OFF"
+                        null -> "?"
+                    },
+                    fontSize = 10.sp,
+                )
             }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "${device.name} · ${device.address} · ${device.rssi} dBm",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                )
+                Text(
+                    buildString {
+                        append(
+                            when (device.mining) {
+                                true -> "Madencilik yapıyor"
+                                false -> "Madencilik kapalı"
+                                null -> "Durum bilinmiyor"
+                            }
+                        )
+                        if (device.poolConnected) append(" · Havuz bağlı")
+                        else append(" · Havuz yok")
+                        if (device.wifiConnected) append(" · WiFi bağlı")
+                        when (device.configured) {
+                            true -> append(" · Cüzdan ayarlı")
+                            false -> append(" · Cüzdan yok")
+                            null -> {}
+                        }
+                        append(
+                            " · son ${((System.currentTimeMillis() - device.lastSeen) / 1000).coerceAtLeast(0)} sn"
+                        )
+                    },
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text("Bağlan", fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -776,18 +846,17 @@ private fun SettingsCard(
     message: String?,
     onSend: (String) -> Unit,
 ) {
-    val defaultWallet = "bitcoincash:qp7ldgzv5j0arax4whfvsx6v54n3v4cunq0y490tqj"
+    val defaultWallet = "bc1qqzv96u7mlps8ys6ungluvxwljgxl589yy420wk"
     val poolOptions = listOf(
-        "bch.solo.mineshop.eu" to "3333",
         "solo.homeminingitalia.org" to "3340",
         "solobtc.nmminer.com" to "3333",
     )
     val poolParts = stats.pool.split(":")
-    var ssid by remember { mutableStateOf(stats.ssid.ifBlank { "ONAT" }) }
+    var ssid by remember { mutableStateOf(stats.ssid) }
     var wifiPass by remember { mutableStateOf("") }
     var address by remember { mutableStateOf(stats.address.ifBlank { defaultWallet }) }
     var poolHost by remember { mutableStateOf(poolParts.getOrNull(0) ?: "") }
-    var poolPort by remember { mutableStateOf(poolParts.getOrNull(1) ?: "3333") }
+    var poolPort by remember { mutableStateOf(poolParts.getOrNull(1) ?: "3340") }
 
     Card(Modifier.fillMaxWidth()) {
         Column(
@@ -840,7 +909,7 @@ private fun SettingsCard(
             FilterChip(
                 selected = address == defaultWallet,
                 onClick = { address = defaultWallet },
-                label = { Text("qp7ldg…90tqj", fontSize = 11.sp) },
+                label = { Text("bc1qqzv…420wk", fontSize = 11.sp) },
             )
             Button(
                 onClick = { onSend("addr $address") },

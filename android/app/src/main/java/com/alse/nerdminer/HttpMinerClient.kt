@@ -3,6 +3,7 @@ package com.alse.nerdminer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -17,6 +18,14 @@ import java.net.URLEncoder
  * Cihazın /stats ucu BLE ile aynı JSON'u döner, /cmd?c=... komutları çalıştırır.
  */
 object HttpMinerClient {
+
+    /** Ağda bulunan bir kart ve son okunan canlı verisi. */
+    data class FoundCard(
+        val ip: String,
+        val stats: MinerStats,
+        val online: Boolean = true,
+        val lastUpdate: Long = System.currentTimeMillis()
+    )
 
     private fun normalize(ip: String): String {
         var s = ip.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
@@ -78,7 +87,7 @@ object HttpMinerClient {
      * Yerel /24 ağını tarar; /stats yanıtı veren tüm NerdMiner kartlarını
      * (IP + o anki istatistik) liste olarak döner. ESP8266 çipliler önce gelir.
      */
-    suspend fun scanLocalSubnet(): List<Pair<String, MinerStats>> = withContext(Dispatchers.IO) {
+    suspend fun scanLocalSubnet(): List<FoundCard> = withContext(Dispatchers.IO) {
         val local = localIpv4() ?: return@withContext emptyList()
         val prefix = local.substringBeforeLast(".") + "."
         val semaphore = Semaphore(32)
@@ -89,7 +98,7 @@ object HttpMinerClient {
                     val ip = prefix + host
                     val stats = fetchStats(ip, timeoutMs = 1500)
                     if (stats != null && (stats.chip.isNotEmpty() || stats.mac.isNotEmpty())) {
-                        Pair(ip, stats)
+                        FoundCard(ip = ip, stats = stats, online = true)
                     } else {
                         null
                     }
@@ -98,9 +107,26 @@ object HttpMinerClient {
         }.awaitAll().filterNotNull()
 
         candidates.sortedWith(
-            compareByDescending<Pair<String, MinerStats>> {
-                it.second.chip.contains("ESP8266", ignoreCase = true)
-            }.thenBy { it.first }
+            compareByDescending<FoundCard> {
+                it.stats.chip.contains("ESP8266", ignoreCase = true)
+            }.thenBy { it.ip }
         )
+    }
+
+    /**
+     * Bulunan kartların canlı verisini yeniler: her kartın /stats'ı tekrar okunur.
+     * Ulaşılamayan kartların son verisi korunur, online=false yapılır.
+     */
+    suspend fun refreshFound(found: List<FoundCard>): List<FoundCard> = coroutineScope {
+        found.map { card ->
+            async {
+                val st = fetchStats(card.ip, timeoutMs = 1500)
+                if (st != null) {
+                    card.copy(stats = st, online = true, lastUpdate = System.currentTimeMillis())
+                } else {
+                    card.copy(online = false)
+                }
+            }
+        }.awaitAll()
     }
 }
