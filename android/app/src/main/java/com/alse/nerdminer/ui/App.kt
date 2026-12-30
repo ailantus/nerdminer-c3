@@ -34,6 +34,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
@@ -60,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.alse.nerdminer.BleClient
+import com.alse.nerdminer.HttpMinerClient
 import com.alse.nerdminer.BleDevice
 import com.alse.nerdminer.BleState
 import com.alse.nerdminer.MinerStats
@@ -117,6 +119,30 @@ fun NerdMinerApp(ble: BleClient) {
     val stats by ble.stats.collectAsState()
     val message by ble.message.collectAsState()
 
+    // --- HTTP (WiFi/IP) takip: ESP8266 gibi BLE'siz kartlar için ---
+    val prefs = remember { context.getSharedPreferences("nerdminer", Context.MODE_PRIVATE) }
+    var httpIp by remember { mutableStateOf(prefs.getString("http_ip", "192.168.1.212") ?: "192.168.1.212") }
+    var httpConnected by remember { mutableStateOf(false) }
+    var httpStats by remember { mutableStateOf<MinerStats?>(null) }
+    var httpError by remember { mutableStateOf<String?>(null) }
+    var httpScanning by remember { mutableStateOf(false) }
+    var httpFound by remember { mutableStateOf<List<Pair<String, MinerStats>>>(emptyList()) }
+    val httpScope = rememberCoroutineScope()
+
+    LaunchedEffect(httpConnected) {
+        if (!httpConnected) return@LaunchedEffect
+        while (true) {
+            val s = HttpMinerClient.fetchStats(httpIp)
+            if (s != null) {
+                httpStats = s
+                httpError = null
+            } else {
+                httpError = "Cihaza ulaşılamadı: $httpIp (aynı WiFi'de misiniz?)"
+            }
+            delay(3000)
+        }
+    }
+
     var tab by remember { mutableStateOf(0) }
 
     Scaffold(
@@ -136,6 +162,32 @@ fun NerdMinerApp(ble: BleClient) {
             } else {
                 Column(Modifier.fillMaxSize().padding(16.dp)) {
                     when {
+                        httpConnected -> StatsScreen(
+                            stats = httpStats,
+                            message = httpError,
+                            onRefresh = {
+                                httpScope.launch {
+                                    httpStats = HttpMinerClient.fetchStats(httpIp) ?: httpStats
+                                }
+                            },
+                            onDisconnect = {
+                                httpConnected = false
+                                httpStats = null
+                                httpError = null
+                            },
+                            onSend = { cmd ->
+                                httpScope.launch {
+                                    if (cmd == "stats") {
+                                        httpStats = HttpMinerClient.fetchStats(httpIp) ?: httpStats
+                                    } else {
+                                        HttpMinerClient.sendCommand(httpIp, cmd)
+                                        delay(800)
+                                        httpStats = HttpMinerClient.fetchStats(httpIp) ?: httpStats
+                                    }
+                                }
+                            },
+                        )
+
                         !hasPermissions -> InfoCard(
                             message = "Bluetooth taraması için izin gerekli.",
                             actionLabel = "İzin ver",
@@ -167,6 +219,38 @@ fun NerdMinerApp(ble: BleClient) {
                             state = state,
                             onScan = { ble.startScan() },
                             onConnect = { ble.connect(it) },
+                            httpIp = httpIp,
+                            onHttpIpChange = { httpIp = it },
+                            httpError = httpError,
+                            httpScanning = httpScanning,
+                            httpFound = httpFound,
+                            onHttpSelect = { ip ->
+                                httpIp = ip
+                                prefs.edit().putString("http_ip", ip).apply()
+                                httpFound = emptyList()
+                                httpError = null
+                                httpConnected = true
+                            },
+                            onHttpConnect = {
+                                prefs.edit().putString("http_ip", httpIp.trim()).apply()
+                                httpError = null
+                                httpConnected = true
+                            },
+                            onHttpAutoFind = {
+                                if (!httpScanning) {
+                                    httpScanning = true
+                                    httpError = null
+                                    httpFound = emptyList()
+                                    httpScope.launch {
+                                        val found = HttpMinerClient.scanLocalSubnet()
+                                        httpScanning = false
+                                        httpFound = found
+                                        if (found.isEmpty()) {
+                                            httpError = "Ağda kart bulunamadı. Kart açık ve aynı WiFi'de mi?"
+                                        }
+                                    }
+                                }
+                            },
                         )
                     }
                 }
@@ -190,7 +274,95 @@ private fun ScanScreen(
     state: BleState,
     onScan: () -> Unit,
     onConnect: (BleDevice) -> Unit,
+    httpIp: String = "",
+    onHttpIpChange: (String) -> Unit = {},
+    httpError: String? = null,
+    httpScanning: Boolean = false,
+    httpFound: List<Pair<String, MinerStats>> = emptyList(),
+    onHttpSelect: (String) -> Unit = {},
+    onHttpConnect: () -> Unit = {},
+    onHttpAutoFind: () -> Unit = {},
 ) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("WiFi ile takip (ESP8266 / NodeMCU)", fontWeight = FontWeight.Bold)
+            Text(
+                "BLE'siz kartlarda kartın IP adresini yazın veya Otomatik Bul ile ağda tarayın.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = httpIp,
+                    onValueChange = onHttpIpChange,
+                    label = { Text("Kart IP") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Button(onClick = onHttpConnect, enabled = httpIp.isNotBlank() && !httpScanning) {
+                    Text("Bağlan")
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = onHttpAutoFind, enabled = !httpScanning) {
+                    Text(if (httpScanning) "Taranıyor…" else "Otomatik Bul (ağı tara)")
+                }
+                if (httpScanning) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Kart aranıyor…",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (httpError != null) {
+                Text(httpError, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+            }
+            if (httpFound.isNotEmpty()) {
+                Text(
+                    "Bulunan kartlar (${httpFound.size}) – bağlanmak için dokunun:",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                for ((ip, st) in httpFound) {
+                    Card(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { onHttpSelect(ip) },
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        ),
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(
+                                buildString {
+                                    append(ip)
+                                    if (st.chip.isNotEmpty()) append(" · ${st.chip}")
+                                    if (st.mac.isNotEmpty()) append(" · ${st.mac}")
+                                },
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                            )
+                            Text(
+                                buildString {
+                                    append(st.stateLabel)
+                                    append(" · ")
+                                    append(String.format(Locale.US, "%.1f", st.hashrateKh))
+                                    append(" kH/s · pay ${st.valids}/${st.shares}")
+                                    if (st.pool.isNotEmpty()) append(" · ${st.pool}")
+                                },
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(16.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
         Button(onClick = onScan, enabled = !scanning) {
             Text(if (scanning) "Taranıyor…" else "Tara")
@@ -206,8 +378,18 @@ private fun ScanScreen(
     }
     Spacer(Modifier.height(16.dp))
     if (devices.isEmpty()) {
-        InfoCard("Henüz cihaz bulunamadı. Kart açıkken “Tara”ya basın.")
+        if (scanning) {
+            InfoCard("Taranıyor… kartlar listelenecek.")
+        } else {
+            InfoCard("Henüz cihaz bulunamadı. Kart açıkken “Tara”ya basın.")
+        }
     } else {
+        Text(
+            "Bulunan kartlar (${devices.size}) – bağlanmak için dokunun:",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(8.dp))
         LazyColumn(
             Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -216,7 +398,10 @@ private fun ScanScreen(
                 Card(
                     Modifier
                         .fillMaxWidth()
-                        .clickable { onConnect(device) }
+                        .clickable { onConnect(device) },
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    ),
                 ) {
                     Row(
                         Modifier.padding(16.dp),
@@ -251,20 +436,37 @@ private fun ScanScreen(
                         }
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(device.name, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Text(
+                                "${device.name} · ${device.address} · ${device.rssi} dBm",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                            )
                             Text(
                                 buildString {
-                                    append(device.address)
-                                    append(" · ${device.rssi} dBm")
-                                    if (device.poolConnected) append(" · havuz")
-                                    if (device.wifiConnected) append(" · wifi")
-                                    append(" · son ${((System.currentTimeMillis() - device.lastSeen) / 1000).coerceAtLeast(0)} sn")
+                                    append(
+                                        when (device.mining) {
+                                            true -> "Madencilik yapıyor"
+                                            false -> "Madencilik kapalı"
+                                            null -> "Durum bilinmiyor"
+                                        }
+                                    )
+                                    if (device.poolConnected) append(" · Havuz bağlı")
+                                    else append(" · Havuz yok")
+                                    if (device.wifiConnected) append(" · WiFi bağlı")
+                                    when (device.configured) {
+                                        true -> append(" · Cüzdan ayarlı")
+                                        false -> append(" · Cüzdan yok")
+                                        null -> {}
+                                    }
+                                    append(
+                                        " · son ${((System.currentTimeMillis() - device.lastSeen) / 1000).coerceAtLeast(0)} sn"
+                                    )
                                 },
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Text("Bağlan", fontSize = 12.sp)
+                        Text("Bağlan", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }

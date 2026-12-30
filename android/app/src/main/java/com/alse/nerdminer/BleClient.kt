@@ -37,6 +37,7 @@ data class BleDevice(
     val mining: Boolean? = null,
     val poolConnected: Boolean = false,
     val wifiConnected: Boolean = false,
+    val configured: Boolean? = null,
 )
 
 sealed interface BleState {
@@ -91,13 +92,17 @@ class BleClient(context: Context) {
             var mining: Boolean? = null
             var poolConnected = false
             var wifiConnected = false
+            var configured: Boolean? = null
             if (mfg != null && mfg.size >= 4 && mfg[0] == 'N'.code.toByte() &&
                 mfg[1] == 'M'.code.toByte()
             ) {
+                // Firmware reklam verisi: 'N','M', sürüm, bayraklar
+                // bayrak bit0 madencilik+havuz, bit1 havuz, bit2 wifi, bit3 cüzdan ayarlı
                 val flags = mfg[3].toInt() and 0xff
                 mining = (flags and 0x01) != 0
                 poolConnected = (flags and 0x02) != 0
                 wifiConnected = (flags and 0x04) != 0
+                configured = (flags and 0x08) != 0
             }
 
             val old = _devices.value.firstOrNull { it.address == result.device.address }
@@ -111,11 +116,17 @@ class BleClient(context: Context) {
                 mining = mining,
                 poolConnected = poolConnected,
                 wifiConnected = wifiConnected,
+                configured = configured,
             )
-            // Yeni bulunan cihaz üstte; kalanlar MAC adresine göre sıralı.
+            // Önce bu taramada bulunanlar; sonra madencilik yapan+havuzda olanlar,
+            // cüzdanı ayarlı olanlar ve en güçlü sinyal.
             _devices.value = (_devices.value.filterNot { it.address == item.address } + item)
                 .sortedWith(
                     compareByDescending<BleDevice> { it.firstSeen >= scanStartedAt }
+                        .thenByDescending { (it.mining == true) && it.poolConnected }
+                        .thenByDescending { it.configured == true }
+                        .thenByDescending { it.poolConnected }
+                        .thenByDescending { it.rssi }
                         .thenBy { it.address },
                 )
         }

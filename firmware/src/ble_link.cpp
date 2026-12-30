@@ -1,14 +1,147 @@
 #if defined(ESP8266)
 
-// ESP8266'da Bluetooth donanımı yok: BLE arayüzü tamamen devre dışı.
-// Yapılandırma seri konsol üzerinden yapılır.
+// ESP8266'da Bluetooth donanımı yok: BLE arayüzü devre dışı.
+// Onun yerine yerel ağ üzerinden HTTP ile takip/komut verilir:
+//   GET /stats        -> BLE istatistik JSON'unun aynısı
+//   GET /cmd?c=<komut>-> seri konsolla aynı komutlar (wifi/addr/pool/start/stop/...)
+//   GET /             -> küçük durum sayfası
 #include <Arduino.h>
+#include <ESP8266WebServer.h>
+#include <string.h>
 
+#include "app.h"
 #include "ble_link.h"
+#include "stratum.h"
+#include "wifi_compat.h"
 
 void ble_send_stats_now() {}
+
+static ESP8266WebServer s_server(80);
+static bool s_httpStarted = false;
+static uint64_t s_lastHashes = 0;
+static uint32_t s_lastMs = 0;
+static double s_hashrateKh = 0.0;
+
+static void http_escape(String &dst, const char *src) {
+  for (const char *p = src; *p; p++) {
+    if (*p == '"' || *p == '\\')
+      dst += '\\';
+    dst += *p;
+  }
+}
+
+static uint8_t http_miner_state() {
+  if (!g_config.btcAddress[0] || !g_config.wifiSsid[0])
+    return 0;
+  return stratum_connected() ? 2 : 1;
+}
+
+static String http_stats_json() {
+  AppSnapshot s = app_snapshot();
+  char pool[96];
+  snprintf(pool, sizeof(pool), "%s:%u", g_config.poolHost, g_config.poolPort);
+
+  String ssid, addr;
+  http_escape(ssid, g_config.wifiSsid);
+  http_escape(addr, g_config.btcAddress);
+
+  String mac = WiFi.macAddress();
+  String json = "{\"hr\":";
+  json += String(s_hashrateKh, 1);
+  json += ",\"sh\":"; json += s.shares;
+  json += ",\"vd\":"; json += s.valids;
+  json += ",\"bd\":"; json += String(s.bestDiff, 6);
+  json += ",\"tm\":"; json += s.templates;
+  json += ",\"kh\":"; json += (unsigned long long)(s.hashes / 1000ULL);
+  json += ",\"mh\":"; json += (unsigned long long)(s.hashes / 1000000ULL);
+  json += ",\"up\":"; json += s.uptimeSec;
+  json += ",\"state\":"; json += http_miner_state();
+  json += ",\"pool\":\""; json += pool; json += "\"";
+  json += ",\"addr\":\""; json += addr; json += "\"";
+  json += ",\"ssid\":\""; json += ssid; json += "\"";
+  json += ",\"rssi\":"; json += (int)s.rssi;
+  json += ",\"ip\":\""; json += s.ip; json += "\"";
+  json += ",\"fw\":\"" FW_VERSION "\"";
+  json += ",\"chip\":\"ESP8266\"";
+  json += ",\"mac\":\""; json += mac; json += "\"";
+  json += ",\"mn\":"; json += (g_runtimeMining ? 1 : 0);
+  json += ",\"pc\":"; json += (stratum_connected() ? 1 : 0);
+  json += ",\"pd\":"; json += String(s.difficulty, 6);
+  json += ",\"rj\":"; json += s.rejects;
+  json += ",\"bl\":"; json += s.blocks;
+  json += ",\"hp\":"; json += (unsigned)ESP.getFreeHeap();
+  json += ",\"t\":0.0}";
+  return json;
+}
+
+static void http_handle_stats() {
+  s_server.send(200, "application/json", http_stats_json());
+}
+
+static void http_handle_cmd() {
+  String c = s_server.hasArg("c") ? s_server.arg("c") : "";
+  if (!c.length()) {
+    s_server.send(400, "text/plain", "komut yok: /cmd?c=stats");
+    return;
+  }
+  AppCommandResult r = app_command(c.c_str());
+  if (r == APP_CMD_STATS) {
+    s_server.send(200, "application/json", http_stats_json());
+  } else if (r == APP_CMD_OK) {
+    char ack[240];
+    snprintf(ack, sizeof(ack), "OK ssid=%s pool=%s:%u addr=%s\n", g_config.wifiSsid,
+             g_config.poolHost, g_config.poolPort, g_config.btcAddress);
+    s_server.send(200, "text/plain", ack);
+  } else if (r == APP_CMD_REBOOT) {
+    s_server.send(200, "text/plain", "OK, yeniden başlatılıyor\n");
+  } else {
+    s_server.send(404, "text/plain",
+                  "bilinmeyen komut. Komutlar: stats, start, stop, reboot, reset, "
+                  "wifi <ssid>|<sifre>, pool <host>|<port>, addr <btc_adresi>, pass <havuz_sifresi>\n");
+  }
+}
+
+static void http_handle_root() {
+  AppSnapshot s = app_snapshot();
+  String html = "<!doctype html><html><head><meta charset=utf-8><title>NerdMiner-C3 (ESP8266)</title></head><body>";
+  html += "<h1>NerdMiner-C3 (ESP8266)</h1><pre>";
+  html += "Durum: "; html += http_miner_state() == 2 ? "Madencilik yapıyor (havuzda)" : (http_miner_state() == 1 ? "Bağlanıyor" : "Yapılandırma bekliyor");
+  html += "\nHashrate: "; html += String(s_hashrateKh, 1); html += " kH/s";
+  html += "\nToplam hash: "; html += (unsigned long long)s.hashes;
+  html += "\nPay: "; html += s.shares; html += " / Kabul: "; html += s.valids; html += " / Red: "; html += s.rejects;
+  html += "\nEn iyi zorluk: "; html += String(s.bestDiff, 6);
+  html += "\nHavuz: "; html += g_config.poolHost; html += ":"; html += g_config.poolPort;
+  html += "\nCüzdan: "; html += g_config.btcAddress;
+  html += "\nWiFi: "; html += g_config.wifiSsid; html += "  IP: "; html += s.ip;
+  html += "\nÇalışma süresi (sn): "; html += s.uptimeSec;
+  html += "\n</pre><p><a href=\"/stats\">JSON istatistik (/stats)</a></p></body></html>";
+  s_server.send(200, "text/html", html);
+}
+
 void ble_start() {
-  Serial.println("[ble] ESP8266: BLE yok - yapılandırmayı seri konsoldan yapın");
+  Serial.println("[ble] ESP8266: BLE yok - takip HTTP ile: http://<ip>/stats");
+
+  s_server.on("/", HTTP_GET, http_handle_root);
+  s_server.on("/stats", HTTP_GET, http_handle_stats);
+  s_server.on("/cmd", HTTP_GET, http_handle_cmd);
+  s_server.begin();
+  s_httpStarted = true;
+  s_lastHashes = 0;
+  s_lastMs = millis();
+}
+
+void http_tick() {
+  // Hashrate hesabı (BLE görevindekiyle aynı mantık).
+  uint32_t now = millis();
+  if (now - s_lastMs >= 500) {
+    AppSnapshot s = app_snapshot();
+    double dt = (now - s_lastMs) / 1000.0;
+    s_hashrateKh = ((double)(s.hashes - s_lastHashes) / 1000.0) / dt;
+    s_lastHashes = s.hashes;
+    s_lastMs = now;
+  }
+  if (s_httpStarted)
+    s_server.handleClient();
 }
 
 #else // ESP32 / ESP32-C3
@@ -18,6 +151,7 @@ void ble_start() {
 #include <Arduino.h>
 #include <NimBLEDevice.h>
 #include <WiFi.h>
+#include <WebServer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <string.h>
@@ -179,6 +313,99 @@ static void send_stats(double hashrateKh) {
 }
 
 // ---------------------------------------------------------------------------
+// HTTP takip (BLE'ye ek olarak yerel ağdan durum + komut)
+//   GET /stats        -> BLE istatistik JSON'unun aynısı
+//   GET /cmd?c=<komut>-> seri/BLE ile aynı komutlar
+//   GET /             -> küçük durum sayfası
+// ---------------------------------------------------------------------------
+
+static WebServer s_httpServer(80);
+static bool s_httpStarted = false;
+static uint64_t s_httpLastHashes = 0;
+static uint32_t s_httpLastMs = 0;
+static double s_httpHashrateKh = 0.0;
+
+static String http_stats_json32() {
+  AppSnapshot s = app_snapshot();
+
+  char pool[96];
+  snprintf(pool, sizeof(pool), "%s:%u", g_config.poolHost, g_config.poolPort);
+
+  String mac = WiFi.macAddress();
+  String json = "{\"hr\":";
+  json += String(s_httpHashrateKh, 1);
+  json += ",\"sh\":"; json += s.shares;
+  json += ",\"vd\":"; json += s.valids;
+  json += ",\"bd\":"; json += String(s.bestDiff, 6);
+  json += ",\"tm\":"; json += s.templates;
+  json += ",\"kh\":"; json += (unsigned long long)(s.hashes / 1000ULL);
+  json += ",\"mh\":"; json += (unsigned long long)(s.hashes / 1000000ULL);
+  json += ",\"up\":"; json += s.uptimeSec;
+  json += ",\"state\":"; json += miner_state();
+  json += ",\"pool\":\""; json += pool; json += "\"";
+  json += ",\"addr\":\""; json += g_config.btcAddress; json += "\"";
+  json += ",\"ssid\":\""; json += g_config.wifiSsid; json += "\"";
+  json += ",\"rssi\":"; json += (int)s.rssi;
+  json += ",\"ip\":\""; json += s.ip; json += "\"";
+  json += ",\"fw\":\"" FW_VERSION "\"";
+  json += ",\"chip\":\""; json += ESP.getChipModel(); json += "\"";
+  json += ",\"mac\":\""; json += mac; json += "\"";
+  json += ",\"mn\":"; json += (g_runtimeMining ? 1 : 0);
+  json += ",\"pc\":"; json += (stratum_connected() ? 1 : 0);
+  json += ",\"pd\":"; json += String(s.difficulty, 6);
+  json += ",\"rj\":"; json += s.rejects;
+  json += ",\"bl\":"; json += s.blocks;
+  json += ",\"hp\":"; json += (unsigned)ESP.getFreeHeap();
+  json += ",\"t\":"; json += String((double)s.temperature, 1); json += "}";
+  return json;
+}
+
+static void http_handle_stats32() {
+  s_httpServer.send(200, "application/json", http_stats_json32());
+}
+
+static void http_handle_cmd32() {
+  String c = s_httpServer.hasArg("c") ? s_httpServer.arg("c") : "";
+  if (!c.length()) {
+    s_httpServer.send(400, "text/plain", "komut yok: /cmd?c=stats");
+    return;
+  }
+  AppCommandResult r = app_command(c.c_str());
+  if (r == APP_CMD_STATS) {
+    s_httpServer.send(200, "application/json", http_stats_json32());
+  } else if (r == APP_CMD_OK) {
+    char ack[240];
+    snprintf(ack, sizeof(ack), "OK ssid=%s pool=%s:%u addr=%s\n", g_config.wifiSsid,
+             g_config.poolHost, g_config.poolPort, g_config.btcAddress);
+    s_httpServer.send(200, "text/plain", ack);
+  } else if (r == APP_CMD_REBOOT) {
+    s_httpServer.send(200, "text/plain", "OK, yeniden başlatılıyor\n");
+  } else {
+    s_httpServer.send(404, "text/plain",
+                      "bilinmeyen komut. Komutlar: stats, start, stop, reboot, reset, "
+                      "wifi <ssid>|<sifre>, pool <host>|<port>, addr <btc_adresi>, pass <havuz_sifresi>\n");
+  }
+}
+
+static void http_handle_root32() {
+  AppSnapshot s = app_snapshot();
+  String html = "<!doctype html><html><head><meta charset=utf-8><title>NerdMiner-C3</title></head><body>";
+  html += "<h1>NerdMiner-C3</h1><pre>";
+  html += "Durum: "; html += miner_state() == 2 ? "Madencilik yapıyor (havuzda)" : (miner_state() == 1 ? "Bağlanıyor" : "Yapılandırma bekliyor");
+  html += "\nCip: "; html += ESP.getChipModel();
+  html += "\nHashrate: "; html += String(s_httpHashrateKh, 1); html += " kH/s";
+  html += "\nToplam hash: "; html += (unsigned long long)s.hashes;
+  html += "\nPay: "; html += s.shares; html += " / Kabul: "; html += s.valids; html += " / Red: "; html += s.rejects;
+  html += "\nEn iyi zorluk: "; html += String(s.bestDiff, 6);
+  html += "\nHavuz: "; html += g_config.poolHost; html += ":"; html += g_config.poolPort;
+  html += "\nCüzdan: "; html += g_config.btcAddress;
+  html += "\nWiFi: "; html += g_config.wifiSsid; html += "  IP: "; html += s.ip;
+  html += "\nÇalışma süresi (sn): "; html += s.uptimeSec;
+  html += "\n</pre><p><a href=\"/stats\">JSON istatistik (/stats)</a></p></body></html>";
+  s_httpServer.send(200, "text/html", html);
+}
+
+// ---------------------------------------------------------------------------
 // BLE komut görevi
 // ---------------------------------------------------------------------------
 
@@ -278,6 +505,26 @@ static void ble_task(void *) {
 
 void ble_send_stats_now() { s_sendNow = true; }
 
+// HTTP takip: BLE'ye ek olarak yerel ağdan /stats + /cmd.
+// Hashrate, BLE görevindekiyle aynı mantıkla burada da hesaplanır.
+void http_tick() {
+  uint32_t now = millis();
+  if (now - s_httpLastMs >= 500) {
+    AppSnapshot s = app_snapshot();
+    double dt = (now - s_httpLastMs) / 1000.0;
+    s_httpHashrateKh = ((double)(s.hashes - s_httpLastHashes) / 1000.0) / dt;
+    s_httpLastHashes = s.hashes;
+    s_httpLastMs = now;
+  }
+  if (!s_httpStarted && WiFi.status() == WL_CONNECTED) {
+    s_httpServer.begin();
+    s_httpStarted = true;
+    Serial.printf("[http] takip: http://%s/stats\n", WiFi.localIP().toString().c_str());
+  }
+  if (s_httpStarted)
+    s_httpServer.handleClient();
+}
+
 void ble_start() {
   s_cmdQ = xQueueCreate(8, sizeof(BleCommand));
 
@@ -303,6 +550,17 @@ void ble_start() {
   s_advFlags = current_adv_flags();
   set_adv_flags(s_advFlags);
   adv->start();
+
+  // HTTP takip (uygulama/BLE'ye alternatif yerel ağ yolu)
+  // ÖNEMLİ: WebServer.begin() WiFi/lwIP hazır olmadan çağrılırsa
+  // "tcpip_send_msg_wait_sem (Invalid mbox)" assert ile döngüye girer.
+  // Bu yüzden begin() http_tick içinde, WiFi bağlanınca yapılır.
+  s_httpServer.on("/", HTTP_GET, http_handle_root32);
+  s_httpServer.on("/stats", HTTP_GET, http_handle_stats32);
+  s_httpServer.on("/cmd", HTTP_GET, http_handle_cmd32);
+  s_httpStarted = false;
+  s_httpLastHashes = 0;
+  s_httpLastMs = millis();
 
   xTaskCreate(ble_task, "ble", 4096, nullptr, 1, &s_task);
   Serial.println("[ble] NUS reklamı başladı: " BLE_DEVICE_NAME);

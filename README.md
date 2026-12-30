@@ -64,6 +64,31 @@ Seri konsol veya BLE RX karakteristiğinden:
 
 WiFi/cüzdan/havuz ayarları `apply` sonrası etkinleşir.
 
+## HTTP ile takip (uygulama / tarayıcı)
+
+ESP32, ESP32-C3 ve ESP8266 firmware'leri aynı HTTP uçlarını sunar (`http://<cihaz-ip>/`):
+
+| Uç | Açıklama |
+|---|---|
+| `GET /stats` | BLE istatistik JSON'unun aynısı (`hr`, `sh`, `vd`, `bd`, `kh`, `up`, `state`, `pool`, `addr`, `ip`, `chip`, `mac`, `pc`, `pd`…) |
+| `GET /cmd?c=<komut>` | Seri konsol ile aynı komutlar: `stats`, `start`, `stop`, `reboot`, `reset`, `wifi <ssid>\|<şifre>`, `pool <host>\|<port>`, `addr <btc_adresi>` |
+| `GET /` | Küçük durum sayfası |
+
+- ESP32 / ESP32-C3: BLE ve HTTP aynı anda çalışır (kart WiFi'ye bağlanınca HTTP otomatik başlar).
+- ESP8266: BLE donanımı yoktur; takip yalnızca HTTP ile yapılır.
+- Android uygulamasındaki **"WiFi ile takip"** kartı IP'yi elle alabilir veya **"Otomatik Bul"** ile yerel `/24` ağını tarayıp bulunan kartları listeler.
+
+## Derlenmiş dosyalar (`firmware/bin/`)
+
+| Dosya | Kart | Adres |
+|---|---|---|
+| `nerdminer-c3-firmware-v1.0.0.bin` | ESP32-C3 Super Mini | `0x10000` (önce `esp32c3-bootloader.bin` @ `0x0`, `esp32c3-partitions.bin` @ `0x8000`) |
+| `nerdminer-esp32-firmware-v1.0.0.bin` | Klasik ESP32 (CP210x/CH340) | `0x10000` |
+| `nerdminer-esp8266-firmware-v1.0.0.bin` | ESP8266 / NodeMCU | `0x0` |
+| `nerdminer-app-v1.0.apk` | Android uygulaması | — |
+
+Sağlama toplamları: `firmware/bin/SHA256SUMS.txt`
+
 ## Notlar
 
 - Lottery madenciliğinde ESP32-C3 ile blok bulma olasılığı son derece düşüktür;

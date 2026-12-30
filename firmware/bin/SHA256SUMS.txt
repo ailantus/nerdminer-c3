@@ -1,0 +1,6 @@
+b800a76c85c19db0bf5e40331d11736feae2c783d70d36f4d2b6fd8bda0ec32e  esp32c3-bootloader.bin
+aaae2888c5a6a348004b5b436f47abb25ae32e72d9003902955a998eda723edd  esp32c3-partitions.bin
+fd7e73c8028363fb749c1818ad239d7749cbfb51ccd63fc05ff359c54c35e1a8  nerdminer-app-v1.0.apk
+dc5687967b2c5d93845d3598f66da386d156bfed326a78592e724d71ebf8a54f  nerdminer-c3-firmware-v1.0.0.bin
+b601775b60cd0ec0e5bd303c8f71b8b5716fd11324c43c60f830b4a1da4a93a2  nerdminer-esp32-firmware-v1.0.0.bin
+a13468ad2db72128523885c2cf95ba7cd7a74854544bb38de631ff5d1d86ab18  nerdminer-esp8266-firmware-v1.0.0.bin

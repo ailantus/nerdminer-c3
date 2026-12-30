@@ -234,6 +234,7 @@ void loop() {
   stratum_tick();
   miner_tick();
 #endif
+  http_tick();
 
   if (g_rebootRequest) {
     if (!s_rebootAt)
