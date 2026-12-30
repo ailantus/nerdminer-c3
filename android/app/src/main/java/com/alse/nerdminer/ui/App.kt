@@ -244,8 +244,6 @@ fun NerdMinerApp(ble: BleClient) {
                         )
                     } else {
                         WifiScreen(
-                            httpIp = httpIp,
-                            onHttpIpChange = { httpIp = it },
                             httpError = httpError,
                             httpScanning = httpScanning,
                             httpFound = httpFound,
@@ -253,11 +251,6 @@ fun NerdMinerApp(ble: BleClient) {
                                 httpIp = ip
                                 prefs.edit().putString("http_ip", ip).apply()
                                 httpFound = emptyList()
-                                httpError = null
-                                httpConnected = true
-                            },
-                            onHttpConnect = {
-                                prefs.edit().putString("http_ip", httpIp.trim()).apply()
                                 httpError = null
                                 httpConnected = true
                             },
@@ -348,64 +341,40 @@ private fun BleScanScreen(
 
 @Composable
 private fun WifiScreen(
-    httpIp: String,
-    onHttpIpChange: (String) -> Unit,
     httpError: String?,
     httpScanning: Boolean,
     httpFound: List<HttpMinerClient.FoundCard>,
     onHttpSelect: (String) -> Unit,
-    onHttpConnect: () -> Unit,
     onHttpAutoFind: () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item(key = "http-card") {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("WiFi ile takip (ESP8266 / NodeMCU / ESP32)", fontWeight = FontWeight.Bold)
+        item(key = "wifi-scan") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = onHttpAutoFind, enabled = !httpScanning) {
+                    Text(if (httpScanning) "Taranıyor…" else "Tara")
+                }
+                if (httpScanning) {
+                    Spacer(Modifier.width(12.dp))
                     Text(
-                        "Kartın IP adresini yazın veya Otomatik Bul ile yerel ağda tarayın. " +
-                            "ESP32 kartlarda BLE sekmesi de kullanılabilir.",
+                        "Ağdaki kartlar aranıyor…",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = httpIp,
-                            onValueChange = onHttpIpChange,
-                            label = { Text("Kart IP") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Button(onClick = onHttpConnect, enabled = httpIp.isNotBlank() && !httpScanning) {
-                            Text("Bağlan")
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedButton(onClick = onHttpAutoFind, enabled = !httpScanning) {
-                            Text(if (httpScanning) "Taranıyor…" else "Otomatik Bul (ağı tara)")
-                        }
-                        if (httpScanning) {
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                "Kart aranıyor…",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    if (httpError != null) {
-                        Text(httpError, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
-                    }
                 }
             }
         }
 
+        if (httpError != null) {
+            item(key = "wifi-error") {
+                Text(httpError, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+            }
+        }
+
         if (httpFound.isNotEmpty()) {
-            item(key = "http-header") {
+            item(key = "wifi-header") {
                 Text(
                     "WiFi ile bulunan kartlar (${httpFound.size}) – canlı veri · bağlanmak için dokunun:",
                     fontSize = 12.sp,
@@ -416,8 +385,8 @@ private fun WifiScreen(
                 HttpFoundCard(card = card, onSelect = onHttpSelect)
             }
         } else if (!httpScanning) {
-            item(key = "http-empty") {
-                InfoCard("WiFi'de kart bulmak için “Otomatik Bul (ağı tara)”ya basın.")
+            item(key = "wifi-empty") {
+                InfoCard("WiFi'de kart bulmak için “Tara”ya basın.")
             }
         }
     }
