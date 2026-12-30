@@ -173,40 +173,13 @@ fun NerdMinerApp(ble: BleClient) {
                 .fillMaxSize()
         ) {
             TabRow(selectedTabIndex = tab) {
-                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Madenci") })
-                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("USB / Firmware") })
+                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("BLE") })
+                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("WiFi") })
+                Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Firmware") })
             }
-            if (tab == 1) {
-                FirmwareScreen()
-            } else {
-                Column(Modifier.fillMaxSize().padding(16.dp)) {
+            when (tab) {
+                0 -> Column(Modifier.fillMaxSize().padding(16.dp)) {
                     when {
-                        httpConnected -> StatsScreen(
-                            stats = httpStats,
-                            message = httpError,
-                            onRefresh = {
-                                httpScope.launch {
-                                    httpStats = HttpMinerClient.fetchStats(httpIp) ?: httpStats
-                                }
-                            },
-                            onDisconnect = {
-                                httpConnected = false
-                                httpStats = null
-                                httpError = null
-                            },
-                            onSend = { cmd ->
-                                httpScope.launch {
-                                    if (cmd == "stats") {
-                                        httpStats = HttpMinerClient.fetchStats(httpIp) ?: httpStats
-                                    } else {
-                                        HttpMinerClient.sendCommand(httpIp, cmd)
-                                        delay(800)
-                                        httpStats = HttpMinerClient.fetchStats(httpIp) ?: httpStats
-                                    }
-                                }
-                            },
-                        )
-
                         !hasPermissions -> InfoCard(
                             message = "Bluetooth taraması için izin gerekli.",
                             actionLabel = "İzin ver",
@@ -232,12 +205,45 @@ fun NerdMinerApp(ble: BleClient) {
                         state is BleState.Connecting || state is BleState.Discovering ->
                             InfoCard(statusText(state))
 
-                        else -> ScanScreen(
+                        else -> BleScanScreen(
                             devices = devices,
                             scanning = scanning,
                             state = state,
                             onScan = { ble.startScan() },
                             onConnect = { ble.connect(it) },
+                        )
+                    }
+                }
+
+                1 -> Column(Modifier.fillMaxSize().padding(16.dp)) {
+                    if (httpConnected) {
+                        StatsScreen(
+                            stats = httpStats,
+                            message = httpError,
+                            onRefresh = {
+                                httpScope.launch {
+                                    httpStats = HttpMinerClient.fetchStats(httpIp) ?: httpStats
+                                }
+                            },
+                            onDisconnect = {
+                                httpConnected = false
+                                httpStats = null
+                                httpError = null
+                            },
+                            onSend = { cmd ->
+                                httpScope.launch {
+                                    if (cmd == "stats") {
+                                        httpStats = HttpMinerClient.fetchStats(httpIp) ?: httpStats
+                                    } else {
+                                        HttpMinerClient.sendCommand(httpIp, cmd)
+                                        delay(800)
+                                        httpStats = HttpMinerClient.fetchStats(httpIp) ?: httpStats
+                                    }
+                                }
+                            },
+                        )
+                    } else {
+                        WifiScreen(
                             httpIp = httpIp,
                             onHttpIpChange = { httpIp = it },
                             httpError = httpError,
@@ -273,6 +279,8 @@ fun NerdMinerApp(ble: BleClient) {
                         )
                     }
                 }
+
+                else -> FirmwareScreen()
             }
         }
     }
@@ -287,34 +295,79 @@ private fun statusText(state: BleState): String = when (state) {
 }
 
 @Composable
-private fun ScanScreen(
+private fun BleScanScreen(
     devices: List<BleDevice>,
     scanning: Boolean,
     state: BleState,
     onScan: () -> Unit,
     onConnect: (BleDevice) -> Unit,
-    httpIp: String = "",
-    onHttpIpChange: (String) -> Unit = {},
-    httpError: String? = null,
-    httpScanning: Boolean = false,
-    httpFound: List<HttpMinerClient.FoundCard> = emptyList(),
-    onHttpSelect: (String) -> Unit = {},
-    onHttpConnect: () -> Unit = {},
-    onHttpAutoFind: () -> Unit = {},
 ) {
-    // Tüm ekran tek bir LazyColumn içindedir: hem uzun listeler hem de alt kısımlar
-    // rahatça aşağı kaydırılarak görülebilir.
+    // Tüm ekran tek bir LazyColumn içindedir: uzun listeler rahatça aşağı kaydırılır.
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // 1) WiFi / HTTP takip kartı
+        item(key = "ble-scan") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = onScan, enabled = !scanning) {
+                    Text(if (scanning) "Taranıyor…" else "Tara")
+                }
+                if (state is BleState.Error) {
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        state.message,
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 13.sp,
+                    )
+                }
+            }
+        }
+
+        if (devices.isEmpty()) {
+            item(key = "ble-empty") {
+                if (scanning) {
+                    InfoCard("Taranıyor… kartlar listelenecek.")
+                } else {
+                    InfoCard("Henüz cihaz bulunamadı. Kart açıkken “Tara”ya basın.")
+                }
+            }
+        } else {
+            item(key = "ble-header") {
+                Text(
+                    "BLE ile bulunan kartlar (${devices.size}) – bağlanmak için dokunun:",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            items(devices, key = { "ble-${it.address}" }) { device ->
+                BleDeviceCard(device = device, onConnect = onConnect)
+            }
+        }
+    }
+}
+
+@Composable
+private fun WifiScreen(
+    httpIp: String,
+    onHttpIpChange: (String) -> Unit,
+    httpError: String?,
+    httpScanning: Boolean,
+    httpFound: List<HttpMinerClient.FoundCard>,
+    onHttpSelect: (String) -> Unit,
+    onHttpConnect: () -> Unit,
+    onHttpAutoFind: () -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         item(key = "http-card") {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("WiFi ile takip (ESP8266 / NodeMCU)", fontWeight = FontWeight.Bold)
+                    Text("WiFi ile takip (ESP8266 / NodeMCU / ESP32)", fontWeight = FontWeight.Bold)
                     Text(
-                        "BLE'siz kartlarda kartın IP adresini yazın veya Otomatik Bul ile ağda tarayın.",
+                        "Kartın IP adresini yazın veya Otomatik Bul ile yerel ağda tarayın. " +
+                            "ESP32 kartlarda BLE sekmesi de kullanılabilir.",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -351,7 +404,6 @@ private fun ScanScreen(
             }
         }
 
-        // 2) WiFi ile bulunan kartlar (3 saniyede bir canlı güncellenir)
         if (httpFound.isNotEmpty()) {
             item(key = "http-header") {
                 Text(
@@ -363,44 +415,9 @@ private fun ScanScreen(
             items(httpFound, key = { "http-${it.ip}" }) { card ->
                 HttpFoundCard(card = card, onSelect = onHttpSelect)
             }
-        }
-
-        // 3) BLE tarama düğmesi
-        item(key = "ble-scan") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = onScan, enabled = !scanning) {
-                    Text(if (scanning) "Taranıyor…" else "Tara")
-                }
-                if (state is BleState.Error) {
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        state.message,
-                        color = MaterialTheme.colorScheme.error,
-                        fontSize = 13.sp,
-                    )
-                }
-            }
-        }
-
-        // 4) BLE cihaz listesi
-        if (devices.isEmpty()) {
-            item(key = "ble-empty") {
-                if (scanning) {
-                    InfoCard("Taranıyor… kartlar listelenecek.")
-                } else {
-                    InfoCard("Henüz cihaz bulunamadı. Kart açıkken “Tara”ya basın.")
-                }
-            }
-        } else {
-            item(key = "ble-header") {
-                Text(
-                    "BLE ile bulunan kartlar (${devices.size}) – bağlanmak için dokunun:",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            items(devices, key = { "ble-${it.address}" }) { device ->
-                BleDeviceCard(device = device, onConnect = onConnect)
+        } else if (!httpScanning) {
+            item(key = "http-empty") {
+                InfoCard("WiFi'de kart bulmak için “Otomatik Bul (ağı tara)”ya basın.")
             }
         }
     }
