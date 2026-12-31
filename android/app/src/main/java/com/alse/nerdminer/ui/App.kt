@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
@@ -60,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,11 +70,13 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.alse.nerdminer.BleClient
 import com.alse.nerdminer.HttpMinerClient
+import com.alse.nerdminer.R
 import com.alse.nerdminer.BleDevice
 import com.alse.nerdminer.BleState
 import com.alse.nerdminer.MinerStats
 import com.alse.nerdminer.PoolApi
 import com.alse.nerdminer.PoolClient
+import com.alse.nerdminer.PoolWorker
 import com.alse.nerdminer.formatDiff
 import com.alse.nerdminer.formatUptime
 import kotlinx.coroutines.delay
@@ -173,9 +177,26 @@ fun NerdMinerApp(ble: BleClient) {
                 .fillMaxSize()
         ) {
             TabRow(selectedTabIndex = tab) {
-                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("BLE") })
-                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("WiFi") })
-                Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Firmware") })
+                Tab(
+                    selected = tab == 0,
+                    onClick = { tab = 0 },
+                    icon = { Icon(painterResource(R.drawable.ic_tab_ble), contentDescription = "BLE") }
+                )
+                Tab(
+                    selected = tab == 1,
+                    onClick = { tab = 1 },
+                    icon = { Icon(painterResource(R.drawable.ic_tab_wifi), contentDescription = "WiFi") }
+                )
+                Tab(
+                    selected = tab == 2,
+                    onClick = { tab = 2 },
+                    icon = { Icon(painterResource(R.drawable.ic_tab_pool), contentDescription = "Havuz") }
+                )
+                Tab(
+                    selected = tab == 3,
+                    onClick = { tab = 3 },
+                    icon = { Icon(Icons.Filled.Build, contentDescription = "Firmware / USB") }
+                )
             }
             when (tab) {
                 0 -> Column(Modifier.fillMaxSize().padding(16.dp)) {
@@ -271,6 +292,20 @@ fun NerdMinerApp(ble: BleClient) {
                             },
                         )
                     }
+                }
+
+                2 -> Column(Modifier.fillMaxSize().padding(16.dp)) {
+                    val activeStats: MinerStats? = when {
+                        state is BleState.Ready -> stats
+                        httpConnected -> httpStats
+                        else -> null
+                    }
+                    val source: String? = when {
+                        state is BleState.Ready -> "BLE"
+                        httpConnected -> "WiFi / HTTP"
+                        else -> null
+                    }
+                    HavuzScreen(stats = activeStats, source = source)
                 }
 
                 else -> FirmwareScreen()
@@ -435,6 +470,7 @@ private fun HttpFoundCard(card: HttpMinerClient.FoundCard, onSelect: (String) ->
             Text(
                 buildString {
                     if (st.pool.isNotEmpty()) append(st.pool)
+                    if (st.firmware.isNotBlank()) append(" · v${st.firmware}")
                     append(" · ${st.rssi} dBm · ")
                     append(String.format(Locale.US, "%.0f", st.temperature))
                     append("°C · ")
@@ -540,7 +576,7 @@ private fun StatsScreen(
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
-            "Bağlı",
+            if (stats != null && stats.firmware.isNotBlank()) "Bağlı · v${stats.firmware}" else "Bağlı",
             color = MaterialTheme.colorScheme.secondary,
             fontWeight = FontWeight.Bold,
         )
@@ -640,9 +676,6 @@ private fun StatsScreen(
             }
         }
         item {
-            PoolLiveCard(address = stats.address)
-        }
-        item {
             Card(Modifier.fillMaxWidth()) {
                 Column(
                     Modifier.padding(14.dp),
@@ -694,12 +727,91 @@ private fun relTime(iso: String): String {
     }
 }
 
+private fun isBtcAddress(addr: String): Boolean =
+    addr.startsWith("bc1") || addr.startsWith("1") || addr.startsWith("3")
+
+/**
+ * "Havuz" sekmesi: bağlı cihazın havuz bilgileri + havuzun kendi API'sinden
+ * havuza bağlı cihaz listesi.
+ */
+@Composable
+private fun HavuzScreen(stats: MinerStats?, source: String?) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(key = "havuz-device") {
+            Card(Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Havuz Bilgileri", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Spacer(Modifier.weight(1f))
+                        if (source != null) {
+                            Text(
+                                source,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                    }
+                    if (stats == null) {
+                        Text(
+                            "Canlı havuz bilgisi için BLE veya WiFi sekmesinden bir kart bağlayın. " +
+                                "Aşağıdaki havuz listesi yine de gösterilir.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Text(
+                            "Cihaz: ${stats.chip.ifBlank { "?" }} · ${stats.mac.ifBlank { "?" }}",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text("Firmware sürümü: v${stats.firmware.ifBlank { "?" }}", fontSize = 13.sp)
+                        Text("Havuz: ${stats.pool.ifEmpty { "?" }}", fontSize = 13.sp)
+                        Text(
+                            "Bağlantı: ${if (stats.poolConnected) "Bağlı" else "Bağlı değil"} · ${stats.stateLabel}",
+                            fontSize = 13.sp,
+                        )
+                        Text("Havuz zorluğu: ${formatDiff(stats.poolDifficulty)}", fontSize = 13.sp)
+                        Text(
+                            "Pay: ${stats.shares} · Geçerli: ${stats.valids} · Red: ${stats.rejects} · Blok: ${stats.blocks}",
+                            fontSize = 13.sp,
+                        )
+                        Text(
+                            "En iyi zorluk: ${formatDiff(stats.bestDiff)} · " +
+                                "Hashrate: ${String.format(Locale.US, "%.1f", stats.hashrateKh)} kH/s",
+                            fontSize = 13.sp,
+                        )
+                        Text(
+                            "IP: ${stats.ip.ifEmpty { "?" }} · WiFi: ${stats.ssid.ifEmpty { "?" }} (${stats.rssi} dBm)",
+                            fontSize = 13.sp,
+                        )
+                        Text(
+                            "Çalışma: ${formatUptime(stats.upTimeSec)} · Boşta bellek: ${stats.freeHeap / 1024} KB",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+        item(key = "havuz-live") {
+            PoolLiveCard(address = stats?.address ?: "")
+        }
+    }
+}
+
 /** Havuzun kendi API'sinden çekilen canlı veri: BTC adresine bağlı çalışan cihazlar. */
 @Composable
 private fun PoolLiveCard(address: String) {
-    val scope = rememberCoroutineScope()
     val defaultWallet = "bc1qqzv96u7mlps8ys6ungluvxwljgxl589yy420wk"
-    val tracked = address.ifBlank { defaultWallet }
+    val tracked = if (isBtcAddress(address)) address else defaultWallet
+    val scope = rememberCoroutineScope()
     var client by remember { mutableStateOf<PoolClient?>(null) }
     var err by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -718,9 +830,10 @@ private fun PoolLiveCard(address: String) {
     }
 
     LaunchedEffect(tracked) {
+        loading = true
         while (true) {
             load()
-            delay(30_000)
+            delay(15_000)
         }
     }
 
@@ -731,16 +844,17 @@ private fun PoolLiveCard(address: String) {
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Havuz Cihazlarım", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("Havuzda Çalışan Cihazlar", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Spacer(Modifier.weight(1f))
-                Text(
-                    "54.215.229.72",
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                TextButton(
+                    onClick = {
+                        loading = true
+                        scope.launch { load() }
+                    },
+                ) { Text("Yenile") }
             }
             Text(
-                "Adres: $tracked",
+                "Havuz API: ${PoolApi.IP} · Adres: $tracked",
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -763,12 +877,18 @@ private fun PoolLiveCard(address: String) {
                         fontSize = 13.sp,
                     )
                 } else {
+                    val totalRate = c.workers.sumOf { it.hashRate }
                     Text(
-                        "Adresin en iyi zorluğu: ${formatDiff(c.bestDifficulty)}",
+                        "Adresin en iyi zorluğu: ${formatDiff(c.bestDifficulty)} · " +
+                            "Toplam hız: ${fmtHashRate(totalRate)}",
                         fontSize = 13.sp,
                     )
                     Spacer(Modifier.height(4.dp))
-                    c.workers.forEach { w ->
+                    // Sıralama sabit: worker adı, sonra sessionId.
+                    val sorted = c.workers.sortedWith(
+                        compareBy<PoolWorker> { it.name.lowercase() }.thenBy { it.sessionId }
+                    )
+                    sorted.forEach { w ->
                         Card(
                             Modifier.fillMaxWidth(),
                             colors = CardDefaults.cardColors(
@@ -808,7 +928,7 @@ private fun PoolLiveCard(address: String) {
                     }
                 }
                 Text(
-                    "Güncelleme: $updated (30 sn'de bir)",
+                    "Güncelleme: $updated (15 sn'de bir otomatik)",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

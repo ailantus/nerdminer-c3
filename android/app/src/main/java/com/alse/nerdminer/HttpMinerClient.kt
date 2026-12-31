@@ -61,6 +61,82 @@ object HttpMinerClient {
         getText("http://$host/cmd?c=$enc")
     }
 
+    /**
+     * OTA firmware yükleme: HTTP multipart/form-data → POST http://<ip>/update
+     * (form alanı: "update"). Cihaz yüklemeyi bitirince kendini yeniden başlatır.
+     * Dönüş: başarılı mı, açıklama mesajı.
+     */
+    suspend fun uploadFirmware(
+        ip: String,
+        bytes: ByteArray,
+        filename: String,
+        onProgress: (Int) -> Unit = {}
+    ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val host = normalize(ip)
+        if (host.isEmpty()) return@withContext Pair(false, "IP adresi boş")
+        if (bytes.isEmpty()) return@withContext Pair(false, "Firmware dosyası boş")
+
+        val boundary = "----NerdMiner" + System.currentTimeMillis()
+        val prefix = (
+            "--$boundary\r\n" +
+                "Content-Disposition: form-data; name=\"update\"; filename=\"${filename.replace("\"", "_")}\"\r\n" +
+                "Content-Type: application/octet-stream\r\n\r\n"
+            ).toByteArray(Charsets.UTF_8)
+        val suffix = "\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
+        val total = prefix.size + bytes.size + suffix.size
+
+        val conn = try {
+            (URL("http://$host/update").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5000
+                readTimeout = 30000
+                doOutput = true
+                useCaches = false
+                setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+                setRequestProperty("Connection", "close")
+                setFixedLengthStreamingMode(total)
+            }
+        } catch (e: Exception) {
+            return@withContext Pair(false, "${e.javaClass.simpleName}: ${e.message}")
+        }
+
+        try {
+            conn.outputStream.use { out ->
+                out.write(prefix)
+                var sent = 0
+                val chunk = 4096
+                var lastPct = -1
+                while (sent < bytes.size) {
+                    val n = minOf(chunk, bytes.size - sent)
+                    out.write(bytes, sent, n)
+                    sent += n
+                    val pct = (sent * 100 / bytes.size)
+                    if (pct != lastPct) {
+                        lastPct = pct
+                        onProgress(pct)
+                    }
+                }
+                out.write(suffix)
+                out.flush()
+            }
+            val code = conn.responseCode
+            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader(Charsets.UTF_8)?.readText().orEmpty()
+            if (code in 200..299) {
+                Pair(true, "HTTP $code: ${text.take(300)}")
+            } else {
+                Pair(false, "HTTP $code: ${text.take(300)}")
+            }
+        } catch (e: Exception) {
+            Pair(false, "${e.javaClass.simpleName}: ${e.message}")
+        } finally {
+            try {
+                conn.disconnect()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     /** Telefonun kendi IPv4 adresi (örn. 192.168.1.118). */
     fun localIpv4(): String? {
         val ifs = NetworkInterface.getNetworkInterfaces() ?: return null
@@ -106,10 +182,10 @@ object HttpMinerClient {
             }
         }.awaitAll().filterNotNull()
 
+        // Sıralama sabit kalsın: MAC adresine göre artan sıra (MAC yoksa IP).
         candidates.sortedWith(
-            compareByDescending<FoundCard> {
-                it.stats.chip.contains("ESP8266", ignoreCase = true)
-            }.thenBy { it.ip }
+            compareBy<FoundCard> { it.stats.mac.uppercase().ifEmpty { it.ip } }
+                .thenBy { it.ip }
         )
     }
 

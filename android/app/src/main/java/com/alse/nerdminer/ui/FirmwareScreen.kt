@@ -7,10 +7,12 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -43,6 +46,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.alse.nerdminer.HttpMinerClient
+import com.alse.nerdminer.MinerStats
 import com.alse.nerdminer.usb.UsbPermissionHelper
 import com.alse.nerdminer.usb.UsbPortItem
 import com.alse.nerdminer.usb.UsbSerial
@@ -58,12 +63,14 @@ import io.github.xerootg.esploader.ResetMode
 import io.github.xerootg.esploader.WriteFlashOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.util.Locale
 
 private fun queryDisplayName(context: Context, uri: Uri): String {
     context.contentResolver.query(uri, null, null, null, null)?.use { c ->
@@ -90,9 +97,20 @@ fun FirmwareScreen(modifier: Modifier = Modifier) {
     var offsetHex by remember { mutableStateOf("10000") }
     var fileUri by remember { mutableStateOf<Uri?>(null) }
     var fileName by remember { mutableStateOf("Gömülü firmware (firmware.bin)") }
-    var embeddedAsset by remember { mutableStateOf("firmware.bin") }
     var firmwareAsset by remember { mutableStateOf<ByteArray?>(null) }
     var showResetConfirm by remember { mutableStateOf(false) }
+
+    // --- OTA (WiFi üzerinden firmware yükleme) ---
+    val prefs = remember { context.getSharedPreferences("nerdminer", Context.MODE_PRIVATE) }
+    var otaIp by remember { mutableStateOf(prefs.getString("http_ip", "") ?: "") }
+    var otaStats by remember { mutableStateOf<MinerStats?>(null) }
+    var otaScanning by remember { mutableStateOf(false) }
+    var otaFound by remember { mutableStateOf<List<HttpMinerClient.FoundCard>>(emptyList()) }
+    var otaBusy by remember { mutableStateOf(false) }
+    var otaProgress by remember { mutableStateOf(0f) }
+    var otaMessage by remember { mutableStateOf("") }
+    var otaUri by remember { mutableStateOf<Uri?>(null) }
+    var otaName by remember { mutableStateOf("") }
 
     val logFlow = remember { MutableStateFlow("") }
     val logText by logFlow.collectAsState()
@@ -107,16 +125,12 @@ fun FirmwareScreen(modifier: Modifier = Modifier) {
 
     LaunchedEffect(Unit) {
         refreshPorts()
-    }
-
-    LaunchedEffect(embeddedAsset) {
         withContext(Dispatchers.IO) {
             try {
-                val bytes = context.assets.open(embeddedAsset).readBytes()
+                val bytes = context.assets.open("firmware.bin").readBytes()
                 firmwareAsset = bytes
-                appendLog("Gömülü firmware hazır: $embeddedAsset (${bytes.size} byte)\n")
+                appendLog("Gömülü firmware hazır: ${bytes.size} byte\n")
             } catch (e: Exception) {
-                firmwareAsset = null
                 appendLog("Gömülü firmware bulunamadı: ${e.message}\n")
             }
         }
@@ -231,7 +245,7 @@ fun FirmwareScreen(modifier: Modifier = Modifier) {
                         firmwareAsset ?: throw IOException("Gömülü firmware yok")
                     }
                     val offset = offsetHex.trim().removePrefix("0x").toLong(16)
-                    val name = if (fileUri != null) fileName else embeddedAsset
+                    val name = if (fileUri != null) fileName else "firmware.bin"
                     appendLog("Firmware: $name (${data.size} byte), offset 0x${offset.toString(16)}\n")
 
                     val logger = object : EspLog {
@@ -273,6 +287,107 @@ fun FirmwareScreen(modifier: Modifier = Modifier) {
         }
     }
 
+    val otaFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            otaUri = uri
+            otaName = queryDisplayName(context, uri)
+        }
+    }
+
+    fun checkOtaCard() {
+        val ip = otaIp.trim()
+        if (ip.isEmpty()) {
+            otaMessage = "Kart IP adresi girilmedi"
+            return
+        }
+        scope.launch {
+            otaMessage = "Kart bilgisi alınıyor: $ip"
+            val st = HttpMinerClient.fetchStats(ip)
+            if (st != null) {
+                otaStats = st
+                otaMessage = "Kart bulundu: ${st.chip} · firmware v${st.firmware}"
+                prefs.edit().putString("http_ip", ip).apply()
+            } else {
+                otaStats = null
+                otaMessage = "Cihaza ulaşılamadı: $ip (aynı WiFi'de misiniz?)"
+            }
+        }
+    }
+
+    fun findOtaCards() {
+        if (otaScanning) return
+        otaScanning = true
+        otaFound = emptyList()
+        otaMessage = "Ağdaki kartlar aranıyor…"
+        scope.launch {
+            val found = HttpMinerClient.scanLocalSubnet()
+            otaScanning = false
+            otaFound = found
+            otaMessage = if (found.isEmpty()) {
+                "Ağda kart bulunamadı. Kart açık ve aynı WiFi'de mi?"
+            } else {
+                "${found.size} kart bulundu – seçmek için karta dokunun"
+            }
+        }
+    }
+
+    fun uploadOta() {
+        val ip = otaIp.trim()
+        if (ip.isEmpty()) {
+            otaMessage = "Kart IP adresi girilmedi"
+            return
+        }
+        if (otaBusy) return
+        otaBusy = true
+        otaProgress = 0f
+        otaMessage = "OTA hazırlanıyor…"
+        scope.launch {
+            try {
+                val (data, name) = withContext(Dispatchers.IO) {
+                    if (otaUri != null) {
+                        val b = context.contentResolver.openInputStream(otaUri!!)?.use { it.readBytes() }
+                            ?: throw IOException("Dosya okunamadı")
+                        Pair(b, otaName.ifBlank { "firmware.bin" })
+                    } else {
+                        // Gömülü firmware: kartın çipine göre ESP32-C3 veya ESP32 imajı
+                        val st = otaStats ?: HttpMinerClient.fetchStats(ip)
+                        if (st != null) otaStats = st
+                        val isC3 = st?.chip?.contains("C3", ignoreCase = true) == true
+                        val asset = if (isC3) "firmware_c3.bin" else "firmware.bin"
+                        Pair(context.assets.open(asset).readBytes(), asset)
+                    }
+                }
+                appendLog("[OTA] Yükleniyor: $name (${data.size} bayt) → $ip\n")
+                val (ok, msg) = HttpMinerClient.uploadFirmware(ip, data, name) { pct ->
+                    otaProgress = pct / 100f
+                }
+                if (ok) {
+                    otaProgress = 1f
+                    otaMessage = "OTA tamamlandı! Cihaz yeniden başlatılıyor…"
+                    appendLog("[OTA] Başarılı: $msg\n")
+                    // Cihaz yeniden başladıktan sonra yeni sürümü sorgula
+                    delay(9000)
+                    val st2 = HttpMinerClient.fetchStats(ip)
+                    if (st2 != null) {
+                        otaStats = st2
+                        otaMessage = "Güncellendi: firmware v${st2.firmware} (${st2.chip})"
+                        appendLog("[OTA] Cihazdaki yeni sürüm: v${st2.firmware}\n")
+                    } else {
+                        otaMessage = "OTA gönderildi; cihaz yeniden başlıyor, birkaç saniye sonra Kontrol'e basın."
+                    }
+                } else {
+                    otaMessage = "OTA hatası: $msg"
+                    appendLog("[OTA] Hata: $msg\n")
+                }
+            } catch (e: Exception) {
+                otaMessage = "OTA hatası: ${e.javaClass.simpleName}: ${e.message}"
+                appendLog("[OTA] Hata: ${e.javaClass.simpleName}: ${e.message}\n")
+            } finally {
+                otaBusy = false
+            }
+        }
+    }
+
     Column(
         modifier
             .fillMaxSize()
@@ -282,11 +397,141 @@ fun FirmwareScreen(modifier: Modifier = Modifier) {
     ) {
         Text("USB / Firmware", style = MaterialTheme.typography.titleLarge)
         Text(
-            "ESP32 / ESP32-C3'ü USB-OTG kablosuyla telefona bağlayın. Buradan seri konsol " +
-                "komutları gönderebilir ve firmware yükleyebilirsiniz.",
+            "OTA ile WiFi üzerinden firmware yükleyebilir veya ESP32-C3'ü USB-OTG kablosuyla " +
+                "telefona bağlayıp seri konsol komutları gönderebilirsiniz.",
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        // ---- OTA (WiFi) firmware yükleme ----
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("OTA ile Firmware Yükle (WiFi)", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text(
+                    "Kartın IP adresini girin veya ağda arayın. Firmware, kartın /update ucuna HTTP ile " +
+                        "gönderilir; cihaz kendini yeniden başlatır. Ayarlar (WiFi/cüzdan/havuz) korunur.",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = otaIp,
+                        onValueChange = { otaIp = it },
+                        label = { Text("Kart IP") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = { checkOtaCard() }, enabled = !otaBusy) { Text("Kontrol") }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedButton(
+                        onClick = { findOtaCards() },
+                        enabled = !otaScanning && !otaBusy,
+                    ) { Text(if (otaScanning) "Taranıyor…" else "Ağda Ara") }
+                    OutlinedButton(
+                        onClick = { otaFilePicker.launch(arrayOf("*/*")) },
+                        enabled = !otaBusy,
+                    ) { Text("Dosya Seç") }
+                }
+
+                val ost = otaStats
+                if (ost != null) {
+                    Text(
+                        "Kart: ${ost.chip.ifBlank { "?" }} · Yazılım: v${ost.firmware.ifBlank { "?" }} · " +
+                            "MAC: ${ost.mac.ifBlank { "?" }}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        "Durum: ${ost.stateLabel} · Havuz: ${ost.pool.ifEmpty { "-" }} " +
+                            (if (ost.poolConnected) "(bağlı)" else "(bağlı değil)"),
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                if (otaFound.isNotEmpty()) {
+                    Text(
+                        "Bulunan kartlar (${otaFound.size}) – seçmek için dokunun:",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    for (card in otaFound) {
+                        Card(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    otaIp = card.ip
+                                    otaStats = card.stats
+                                    otaFound = emptyList()
+                                    otaMessage = "Kart seçildi: ${card.ip}"
+                                    prefs.edit().putString("http_ip", card.ip).apply()
+                                },
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            ),
+                        ) {
+                            Column(Modifier.padding(10.dp)) {
+                                Text(
+                                    "${card.ip} · ${card.stats.chip.ifBlank { "?" }} · " +
+                                        "v${card.stats.firmware.ifBlank { "?" }}",
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                )
+                                Text(
+                                    "${card.stats.mac} · ${card.stats.stateLabel} · " +
+                                        String.format(Locale.US, "%.1f", card.stats.hashrateKh) +
+                                        " kH/s · pay ${card.stats.valids}/${card.stats.shares}",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    if (otaUri != null) "Firmware kaynağı: ${otaName.ifEmpty { "seçilen dosya" }}"
+                    else "Firmware kaynağı: gömülü (karta göre ESP32-C3 / ESP32)",
+                    fontSize = 12.sp,
+                )
+                if (otaUri != null) {
+                    TextButton(onClick = { otaUri = null; otaName = "" }) {
+                        Text("Gömülü firmware kullan")
+                    }
+                }
+
+                LinearProgressIndicator(
+                    progress = { otaProgress },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(
+                    onClick = { uploadOta() },
+                    enabled = !otaBusy && otaIp.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        if (otaBusy) "OTA Yükleniyor… %${(otaProgress * 100).toInt()}"
+                        else "OTA ile Yükle"
+                    )
+                }
+                if (otaMessage.isNotEmpty()) {
+                    val isError = otaMessage.contains("hata", ignoreCase = true) ||
+                        otaMessage.contains("ulaşılamadı", ignoreCase = true) ||
+                        otaMessage.contains("bulunamadı", ignoreCase = true)
+                    Text(
+                        otaMessage,
+                        fontSize = 12.sp,
+                        color = if (isError) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.secondary,
+                    )
+                }
+            }
+        }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { refreshPorts() }) { Text("Portları Yenile") }
@@ -375,29 +620,7 @@ fun FirmwareScreen(modifier: Modifier = Modifier) {
                             onClick = { filePicker.launch(arrayOf("*/*")) },
                         ) { Text("Dosya Seç") }
                     }
-                    Text("Gömülü firmware seç:", fontSize = 12.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(
-                            "firmware.bin" to "ESP32",
-                            "firmware_c3.bin" to "ESP32-C3",
-                        ).forEach { (asset, label) ->
-                            if (embeddedAsset == asset) {
-                                Button(onClick = {
-                                    embeddedAsset = asset
-                                    fileUri = null
-                                }) { Text(label) }
-                            } else {
-                                OutlinedButton(onClick = {
-                                    embeddedAsset = asset
-                                    fileUri = null
-                                }) { Text(label) }
-                            }
-                        }
-                    }
-                    Text(
-                        if (fileUri != null) fileName else "Gömülü firmware ($embeddedAsset)",
-                        fontSize = 12.sp,
-                    )
+                    Text(fileName, fontSize = 12.sp)
                     LinearProgressIndicator(
                         progress = { progress },
                         modifier = Modifier.fillMaxWidth(),

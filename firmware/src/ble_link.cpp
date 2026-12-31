@@ -7,6 +7,7 @@
 //   GET /             -> küçük durum sayfası
 #include <Arduino.h>
 #include <ESP8266WebServer.h>
+#include <Updater.h>
 #include <string.h>
 
 #include "app.h"
@@ -114,8 +115,58 @@ static void http_handle_root() {
   html += "\nCüzdan: "; html += g_config.btcAddress;
   html += "\nWiFi: "; html += g_config.wifiSsid; html += "  IP: "; html += s.ip;
   html += "\nÇalışma süresi (sn): "; html += s.uptimeSec;
-  html += "\n</pre><p><a href=\"/stats\">JSON istatistik (/stats)</a></p></body></html>";
+  html += "\n</pre><p><a href=\"/stats\">JSON istatistik (/stats)</a> · <a href=\"/update\">Firmware Güncelle (OTA)</a></p></body></html>";
   s_server.send(200, "text/html", html);
+}
+
+// ---------------------------------------------------------------------------
+// HTTP OTA: GET /update formu, POST /update firmware yükleme
+// ---------------------------------------------------------------------------
+static void http_handle_update_page() {
+  String html = "<!doctype html><html><head><meta charset=utf-8><title>NerdMiner-C3 OTA</title></head><body>";
+  html += "<h1>Firmware Güncelleme (OTA)</h1>";
+  html += "<p>Yeni firmware <b>.bin</b> dosyasını seçip yükleyin. Yükleme bitince cihaz yeniden başlar.</p>";
+  html += "<form method=\"POST\" action=\"/update\" enctype=\"multipart/form-data\">";
+  html += "<input type=\"file\" name=\"update\" accept=\".bin\" required><br><br>";
+  html += "<input type=\"submit\" value=\"Yükle ve Güncelle\"></form>";
+  html += "<p><a href=\"/\">Durum sayfası</a></p></body></html>";
+  s_server.send(200, "text/html; charset=utf-8", html);
+}
+
+static void http_handle_update_done() {
+  if (Update.hasError()) {
+    s_server.send(500, "text/plain; charset=utf-8", "OTA hatasi!");
+    Serial.println("[ota] HTTP yukleme hatasi");
+  } else {
+    s_server.send(200, "text/html; charset=utf-8",
+                   "<meta charset=utf-8><h2>OTA tamamlandi! Cihaz yeniden baslatiliyor...</h2>");
+    Serial.println("[ota] HTTP yukleme tamamlandi, yeniden baslatiliyor");
+    app_request_reboot();
+  }
+}
+
+static void http_handle_update_upload() {
+  HTTPUpload &up = s_server.upload();
+  if (up.status == UPLOAD_FILE_START) {
+    Serial.printf("[ota] yukleme basladi: %s\n", up.filename.c_str());
+    uint32_t maxSpace = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;
+    if (!Update.begin(maxSpace)) {
+      Update.printError(Serial);
+    }
+  } else if (up.status == UPLOAD_FILE_WRITE) {
+    if (Update.write(up.buf, up.currentSize) != up.currentSize) {
+      Update.printError(Serial);
+    }
+  } else if (up.status == UPLOAD_FILE_END) {
+    if (Update.end(true)) {
+      Serial.printf("[ota] yuklendi: %u bayt\n", (unsigned)up.totalSize);
+    } else {
+      Update.printError(Serial);
+    }
+  } else if (up.status == UPLOAD_FILE_ABORTED) {
+    Update.end();
+    Serial.println("[ota] iptal edildi");
+  }
 }
 
 void ble_start() {
@@ -124,6 +175,8 @@ void ble_start() {
   s_server.on("/", HTTP_GET, http_handle_root);
   s_server.on("/stats", HTTP_GET, http_handle_stats);
   s_server.on("/cmd", HTTP_GET, http_handle_cmd);
+  s_server.on("/update", HTTP_GET, http_handle_update_page);
+  s_server.on("/update", HTTP_POST, http_handle_update_done, http_handle_update_upload);
   s_server.begin();
   s_httpStarted = true;
   s_lastHashes = 0;
@@ -152,6 +205,7 @@ void http_tick() {
 #include <NimBLEDevice.h>
 #include <WiFi.h>
 #include <WebServer.h>
+#include <Update.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <string.h>
@@ -401,8 +455,58 @@ static void http_handle_root32() {
   html += "\nCüzdan: "; html += g_config.btcAddress;
   html += "\nWiFi: "; html += g_config.wifiSsid; html += "  IP: "; html += s.ip;
   html += "\nÇalışma süresi (sn): "; html += s.uptimeSec;
-  html += "\n</pre><p><a href=\"/stats\">JSON istatistik (/stats)</a></p></body></html>";
+  html += "\n</pre><p><a href=\"/stats\">JSON istatistik (/stats)</a> · <a href=\"/update\">Firmware Güncelle (OTA)</a></p></body></html>";
   s_httpServer.send(200, "text/html", html);
+}
+
+
+// ---------------------------------------------------------------------------
+// HTTP OTA: GET /update formu, POST /update firmware yükleme (ESP32 / ESP32-C3)
+// ---------------------------------------------------------------------------
+static void http_handle_update_page32() {
+  String html = "<!doctype html><html><head><meta charset=utf-8><title>NerdMiner-C3 OTA</title></head><body>";
+  html += "<h1>Firmware Güncelleme (OTA)</h1>";
+  html += "<p>Yeni firmware <b>.bin</b> dosyasını seçip yükleyin. Yükleme bitince cihaz yeniden başlar.</p>";
+  html += "<form method=\"POST\" action=\"/update\" enctype=\"multipart/form-data\">";
+  html += "<input type=\"file\" name=\"update\" accept=\".bin\" required><br><br>";
+  html += "<input type=\"submit\" value=\"Yükle ve Güncelle\"></form>";
+  html += "<p><a href=\"/\">Durum sayfası</a></p></body></html>";
+  s_httpServer.send(200, "text/html; charset=utf-8", html);
+}
+
+static void http_handle_update_done32() {
+  if (Update.hasError()) {
+    s_httpServer.send(500, "text/plain; charset=utf-8", "OTA hatasi!");
+    Serial.println("[ota] HTTP yukleme hatasi");
+  } else {
+    s_httpServer.send(200, "text/html; charset=utf-8",
+                      "<meta charset=utf-8><h2>OTA tamamlandi! Cihaz yeniden baslatiliyor...</h2>");
+    Serial.println("[ota] HTTP yukleme tamamlandi, yeniden baslatiliyor");
+    app_request_reboot();
+  }
+}
+
+static void http_handle_update_upload32() {
+  HTTPUpload &up = s_httpServer.upload();
+  if (up.status == UPLOAD_FILE_START) {
+    Serial.printf("[ota] yukleme basladi: %s\n", up.filename.c_str());
+    if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
+      Update.printError(Serial);
+    }
+  } else if (up.status == UPLOAD_FILE_WRITE) {
+    if (Update.write(up.buf, up.currentSize) != up.currentSize) {
+      Update.printError(Serial);
+    }
+  } else if (up.status == UPLOAD_FILE_END) {
+    if (Update.end(true)) {
+      Serial.printf("[ota] yuklendi: %u bayt\n", (unsigned)up.totalSize);
+    } else {
+      Update.printError(Serial);
+    }
+  } else if (up.status == UPLOAD_FILE_ABORTED) {
+    Update.end();
+    Serial.println("[ota] iptal edildi");
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -558,6 +662,8 @@ void ble_start() {
   s_httpServer.on("/", HTTP_GET, http_handle_root32);
   s_httpServer.on("/stats", HTTP_GET, http_handle_stats32);
   s_httpServer.on("/cmd", HTTP_GET, http_handle_cmd32);
+  s_httpServer.on("/update", HTTP_GET, http_handle_update_page32);
+  s_httpServer.on("/update", HTTP_POST, http_handle_update_done32, http_handle_update_upload32);
   s_httpStarted = false;
   s_httpLastHashes = 0;
   s_httpLastMs = millis();

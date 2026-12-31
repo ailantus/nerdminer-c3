@@ -118,17 +118,10 @@ class BleClient(context: Context) {
                 wifiConnected = wifiConnected,
                 configured = configured,
             )
-            // Önce bu taramada bulunanlar; sonra madencilik yapan+havuzda olanlar,
-            // cüzdanı ayarlı olanlar ve en güçlü sinyal.
+            // Sıralama sabit kalsın: MAC adresine göre artan sıra.
+            // (RSSI/son görülme gibi değişen değerlere göre sıralamak listeyi sürekli zıplatıyordu.)
             _devices.value = (_devices.value.filterNot { it.address == item.address } + item)
-                .sortedWith(
-                    compareByDescending<BleDevice> { it.firstSeen >= scanStartedAt }
-                        .thenByDescending { (it.mining == true) && it.poolConnected }
-                        .thenByDescending { it.configured == true }
-                        .thenByDescending { it.poolConnected }
-                        .thenByDescending { it.rssi }
-                        .thenBy { it.address },
-                )
+                .sortedBy { it.address.uppercase() }
         }
 
         override fun onScanFailed(errorCode: Int) {

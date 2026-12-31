@@ -4,6 +4,7 @@
 #include "app.h"
 #include "ble_link.h"
 #include "miner.h"
+#include "ota.h"
 #include "sha256.h"
 #include "stratum.h"
 
@@ -220,6 +221,7 @@ void setup() {
   Serial.printf("[sys] MAC: %s  heap: %u\n", WiFi.macAddress().c_str(), (unsigned)ESP.getFreeHeap());
 
   ble_start();
+  ota_start();
   stratum_start();
   miner_start();
 }
@@ -235,6 +237,7 @@ void loop() {
   miner_tick();
 #endif
   http_tick();
+  ota_tick();
 
   if (g_rebootRequest) {
     if (!s_rebootAt)

@@ -72,11 +72,29 @@ ESP32, ESP32-C3 ve ESP8266 firmware'leri aynı HTTP uçlarını sunar (`http://<
 |---|---|
 | `GET /stats` | BLE istatistik JSON'unun aynısı (`hr`, `sh`, `vd`, `bd`, `kh`, `up`, `state`, `pool`, `addr`, `ip`, `chip`, `mac`, `pc`, `pd`…) |
 | `GET /cmd?c=<komut>` | Seri konsol ile aynı komutlar: `stats`, `start`, `stop`, `reboot`, `reset`, `wifi <ssid>\|<şifre>`, `pool <host>\|<port>`, `addr <btc_adresi>` |
-| `GET /` | Küçük durum sayfası |
+| `GET /` | Küçük durum sayfası (OTA güncelleme linkiyle) |
+| `GET /update` | OTA firmware güncelleme formu (tarayıcıdan `.bin` yükleme) |
+| `POST /update` | OTA firmware yükleme (multipart/form-data, alan adı: `update`) — cihaz yükleyince yeniden başlar, ayarlar korunur |
 
 - ESP32 / ESP32-C3: BLE ve HTTP aynı anda çalışır (kart WiFi'ye bağlanınca HTTP otomatik başlar).
 - ESP8266: BLE donanımı yoktur; takip yalnızca HTTP ile yapılır.
-- Android uygulamasındaki **"WiFi ile takip"** kartı IP'yi elle alabilir veya **"Otomatik Bul"** ile yerel `/24` ağını tarayıp bulunan kartları listeler.
+- Android uygulamasındaki **WiFi** sekmesi **"Tara"** ile yerel `/24` ağını tarayıp bulunan kartları MAC adresine göre sabit sırayla listeler; karta dokununca canlı veriler gösterilir.
+- Android uygulamasındaki **Firmware** sekmesinde **"OTA ile Firmware Yükle (WiFi)"** kartı vardır: kart IP'si girilir (veya **"Ağda Ara"** ile bulunur, kartın çipi ve yazılım sürümü gösterilir), gömülü imaj veya seçilen `.bin` dosyası HTTP ile karta gönderilir.
+
+## OTA (WiFi üzerinden güncelleme)
+
+1. **HTTP OTA (önerilen):** tarayıcıda `http://<kart-ip>/` → "Firmware Güncelle (OTA)" → `.bin` seç → "Yükle ve Güncelle". Ya da komut satırından:
+   ```bash
+   curl -F "update=@firmware.bin" http://<kart-ip>/update
+   ```
+   Android uygulaması: **Firmware** sekmesi → "OTA ile Firmware Yükle (WiFi)".
+2. **ArduinoOTA:** PlatformIO ile:
+   ```bash
+   pio run -e esp32-c3-super-mini-ota -t upload --upload-port <kart-ip>
+   ```
+   (hostname `NerdMiner-C3`, port `3232`, şifre `nerdminer`; `-e esp32dev-ota` veya `-e esp8266-ota` da var.)
+
+OTA için ESP32/ESP32-C3 partition tablosu `partitions.csv`: `ota_0` @ 0x10000 (1.9 MB) ve `ota_1` @ 0x1F0000 (1.9 MB). ESP8266 kendi eboot düzenini kullanır. OTA sonrası NVS ayarları (WiFi/cüzdan/havuz) korunur.
 
 ## Derlenmiş dosyalar (`firmware/bin/`)
 
