@@ -287,29 +287,38 @@ object HttpMinerClient {
 
     /**
      * Yerel /24 ağını tarar; /stats yanıtı veren tüm NerdMiner kartlarını
-     * (IP + o anki istatistik) liste olarak döner. ESP8266 çipliler önce gelir.
+     * (IP + o anki istatistik) liste olarak döner.
+     * İki geçişlidir: ilk geçişte yanıt vermeyen adresler, yavaş/gecikmeli
+     * yanıt veren kartları yakalamak için daha uzun zaman aşımıyla tekrar denenir.
      */
     suspend fun scanLocalSubnet(): List<FoundCard> = withContext(Dispatchers.IO) {
         val local = localIpv4() ?: return@withContext emptyList()
         val prefix = local.substringBeforeLast(".") + "."
         val semaphore = Semaphore(64)
 
-        val candidates = (1..254).map { host ->
-            async {
-                semaphore.withPermit {
-                    val ip = prefix + host
-                    val stats = fetchStats(ip, timeoutMs = 5000)
-                    if (stats != null && (stats.chip.isNotEmpty() || stats.mac.isNotEmpty())) {
-                        FoundCard(ip = ip, stats = stats, online = true)
-                    } else {
-                        null
-                    }
+        suspend fun probeHost(host: Int, timeoutMs: Int): FoundCard? {
+            val ip = prefix + host
+            val stats = fetchStats(ip, timeoutMs = timeoutMs) ?: return null
+            if (stats.chip.isEmpty() && stats.mac.isEmpty()) return null
+            return FoundCard(ip = ip, stats = stats, online = true)
+        }
+
+        suspend fun pass(hosts: List<Int>, timeoutMs: Int): List<FoundCard> =
+            hosts.map { host ->
+                async {
+                    semaphore.withPermit { probeHost(host, timeoutMs) }
                 }
-            }
-        }.awaitAll().filterNotNull()
+            }.awaitAll().filterNotNull()
+
+        // 1. geçiş: tüm /24
+        val first = pass((1..254).toList(), 5000)
+        // 2. geçiş: bulunamayanlar için daha uzun zaman aşımıyla tekrar
+        val foundHosts = first.mapNotNull { it.ip.substringAfterLast(".").toIntOrNull() }.toSet()
+        val missed = (1..254).filter { it !in foundHosts }
+        val second = pass(missed, 8000)
 
         // Sıralama sabit kalsın: MAC adresine göre artan sıra (MAC yoksa IP).
-        candidates.sortedWith(
+        (first + second).distinctBy { it.ip }.sortedWith(
             compareBy<FoundCard> { it.stats.mac.uppercase().ifEmpty { it.ip } }
                 .thenBy { it.ip }
         )
