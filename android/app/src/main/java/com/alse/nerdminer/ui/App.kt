@@ -62,6 +62,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -438,75 +439,65 @@ private fun HttpFoundCard(card: HttpMinerClient.FoundCard, onSelect: (String) ->
             containerColor = MaterialTheme.colorScheme.surfaceVariant,
         ),
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(if (card.online) Color(0xFF2ECC71) else MaterialTheme.colorScheme.error)
-                )
-                Spacer(Modifier.width(8.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(if (card.online) Color(0xFF2ECC71) else MaterialTheme.colorScheme.error)
+            )
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "IP: ${card.ip}",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        st.name,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Text(
-                    "Ad: ${st.name}",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    "Bağlan →",
+                    "MAC: ${st.mac.ifBlank { "?" }}",
                     fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "Pay: ${st.valids}/${st.shares} · v${st.firmware.ifBlank { "?" }} · ${st.stateLabel}",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Text(
-                "IP: ${card.ip}",
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                "MAC: ${st.mac.ifBlank { "?" }} · Çip: ${st.chip.ifBlank { "?" }} · v${st.firmware.ifBlank { "?" }}",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                "Pay (kabul/gönderilen): ${st.valids}/${st.shares} · Red: ${st.rejects}",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                "${st.stateLabel} · ${String.format(Locale.US, "%.1f", st.hashrateKh)} kH/s · en iyi ${formatDiff(st.bestDiff)}",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                buildString {
-                    append("Havuz: ${st.pool.ifEmpty { "?" }}")
-                    append(" · ${st.rssi} dBm")
-                    if (st.temperature > 0.0) {
-                        append(" · ")
-                        append(String.format(Locale.US, "%.0f", st.temperature))
-                        append("°C")
-                    }
-                    append(" · ")
-                    if (card.online) {
-                        append("canlı ")
-                        append(java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date(card.lastUpdate)))
-                    } else {
-                        append("çevrimdışı – son veri")
-                    }
-                },
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Text("›", fontSize = 22.sp, color = MaterialTheme.colorScheme.primary)
         }
     }
 }
 
 @Composable
 private fun BleDeviceCard(device: BleDevice, onConnect: (BleDevice) -> Unit) {
+    val dotColor = when (device.mining) {
+        true -> Color(0xFF2ECC71)
+        false -> MaterialTheme.colorScheme.error
+        null -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val statusShort = when (device.mining) {
+        true -> "Madencilik yapıyor"
+        false -> "Madencilik kapalı"
+        null -> "Durum bilinmiyor"
+    }
     Card(
         Modifier
             .fillMaxWidth()
@@ -516,75 +507,50 @@ private fun BleDeviceCard(device: BleDevice, onConnect: (BleDevice) -> Unit) {
         ),
     ) {
         Row(
-            Modifier.padding(16.dp),
+            Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(
-                    imageVector = when (device.mining) {
-                        true -> Icons.Default.CheckCircle
-                        false -> Icons.Default.Close
-                        null -> Icons.Default.Info
-                    },
-                    contentDescription = when (device.mining) {
-                        true -> "Madencilik açık"
-                        false -> "Madencilik kapalı"
-                        null -> "Durum bilinmiyor"
-                    },
-                    tint = when (device.mining) {
-                        true -> Color(0xFF2ECC71)
-                        false -> MaterialTheme.colorScheme.error
-                        null -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-                Text(
-                    when (device.mining) {
-                        true -> "ON"
-                        false -> "OFF"
-                        null -> "?"
-                    },
-                    fontSize = 10.sp,
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    "Ad: ${device.name}",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                )
-                Text(
-                    "MAC: ${device.address} · RSSI: ${device.rssi} dBm",
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                    buildString {
-                        append(
-                            when (device.mining) {
-                                true -> "Madencilik yapıyor"
-                                false -> "Madencilik kapalı"
-                                null -> "Durum bilinmiyor"
-                            }
+            Box(
+                Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Ad: ${device.name}",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (device.firmware.isNotBlank()) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "v${device.firmware}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.secondary,
                         )
-                        if (device.poolConnected) append(" · Havuz bağlı")
-                        else append(" · Havuz yok")
-                        if (device.wifiConnected) append(" · WiFi bağlı")
-                        when (device.configured) {
-                            true -> append(" · Cüzdan ayarlı")
-                            false -> append(" · Cüzdan yok")
-                            null -> {}
-                        }
-                        append(
-                            " · son ${((System.currentTimeMillis() - device.lastSeen) / 1000).coerceAtLeast(0)} sn"
-                        )
-                    },
-                    fontSize = 12.sp,
+                    }
+                }
+                Text(
+                    "IP: ${device.ip.ifBlank { "-" }} · MAC: ${device.address}",
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "$statusShort · RSSI ${device.rssi} dBm",
+                    fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Text("Bağlan →", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            Text("›", fontSize = 22.sp, color = MaterialTheme.colorScheme.primary)
         }
     }
 }

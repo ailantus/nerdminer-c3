@@ -555,14 +555,36 @@ static uint8_t current_adv_flags() {
   return f;
 }
 
-static void set_adv_flags(uint8_t flags) {
+static uint32_t s_advIp = 0;
+
+static uint32_t current_adv_ip() {
+  if (WiFi.status() != WL_CONNECTED)
+    return 0;
+  IPAddress ip = WiFi.localIP();
+  return ((uint32_t)ip[0] << 24) | ((uint32_t)ip[1] << 16) | ((uint32_t)ip[2] << 8) |
+         (uint32_t)ip[3];
+}
+
+static void set_adv_flags(uint8_t flags, uint32_t ip) {
+  // Reklam verisi (manufacturer data, company id 0xFFFF):
+  //   'N','M', protokol=2, bayraklar, IP(4 bayt), fw major, minor, patch
+  uint8_t fwMajor = 0, fwMinor = 0, fwPatch = 0;
+  sscanf(FW_VERSION, "%hhu.%hhu.%hhu", &fwMajor, &fwMinor, &fwPatch);
+
   std::string md;
   md.push_back((char)0xFF); // test company id
   md.push_back((char)0xFF);
   md.push_back('N');
   md.push_back('M');
-  md.push_back((char)1); // sürüm
+  md.push_back((char)2); // protokol sürümü
   md.push_back((char)flags);
+  md.push_back((char)((ip >> 24) & 0xFF));
+  md.push_back((char)((ip >> 16) & 0xFF));
+  md.push_back((char)((ip >> 8) & 0xFF));
+  md.push_back((char)(ip & 0xFF));
+  md.push_back((char)fwMajor);
+  md.push_back((char)fwMinor);
+  md.push_back((char)fwPatch);
   s_adv->setManufacturerData(md);
 }
 
@@ -570,10 +592,12 @@ static void adv_refresh() {
   if (!s_adv)
     return;
   uint8_t flags = current_adv_flags();
-  if (flags == s_advFlags)
+  uint32_t ip = current_adv_ip();
+  if (flags == s_advFlags && ip == s_advIp)
     return;
   s_advFlags = flags;
-  set_adv_flags(flags);
+  s_advIp = ip;
+  set_adv_flags(flags, ip);
   if (s_connHandle == 0xFFFF) {
     NimBLEDevice::stopAdvertising();
     NimBLEDevice::startAdvertising();
@@ -652,13 +676,16 @@ void ble_start() {
   svc->start();
 
   NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
-  adv->addServiceUUID(NUS_SERVICE_UUID);
+  // NOT: 128-bit NUS servis UUID'si reklam paketine eklenmez; reklam 31 bayt
+  // ile sinirlidir ve IP + firmware surumu sigmaz. Uygulama servisi baglandiktan
+  // sonra GATT kesfiyle bulur (ad "NerdMiner" oneki ile filtrelenir).
   adv->setName(BLE_DEVICE_NAME);
   adv->setScanResponse(true);
   adv->setMinPreferred(0x06);
   s_adv = adv;
   s_advFlags = current_adv_flags();
-  set_adv_flags(s_advFlags);
+  s_advIp = current_adv_ip();
+  set_adv_flags(s_advFlags, s_advIp);
   adv->start();
 
   // HTTP takip (uygulama/BLE'ye alternatif yerel ağ yolu)

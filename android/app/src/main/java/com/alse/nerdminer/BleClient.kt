@@ -38,6 +38,8 @@ data class BleDevice(
     val poolConnected: Boolean = false,
     val wifiConnected: Boolean = false,
     val configured: Boolean? = null,
+    val ip: String = "",
+    val firmware: String = "",
 )
 
 sealed interface BleState {
@@ -93,16 +95,28 @@ class BleClient(context: Context) {
             var poolConnected = false
             var wifiConnected = false
             var configured: Boolean? = null
+            var ip = ""
+            var firmware = ""
             if (mfg != null && mfg.size >= 4 && mfg[0] == 'N'.code.toByte() &&
                 mfg[1] == 'M'.code.toByte()
             ) {
-                // Firmware reklam verisi: 'N','M', sürüm, bayraklar
+                // Firmware reklam verisi: 'N','M', protokol, bayraklar
                 // bayrak bit0 madencilik+havuz, bit1 havuz, bit2 wifi, bit3 cüzdan ayarlı
+                // protokol >= 2: ardından IP(4 bayt), fw major, minor, patch
+                val proto = mfg[2].toInt() and 0xff
                 val flags = mfg[3].toInt() and 0xff
                 mining = (flags and 0x01) != 0
                 poolConnected = (flags and 0x02) != 0
                 wifiConnected = (flags and 0x04) != 0
                 configured = (flags and 0x08) != 0
+                if (proto >= 2 && mfg.size >= 11) {
+                    val a = mfg[4].toInt() and 0xff
+                    val b = mfg[5].toInt() and 0xff
+                    val c = mfg[6].toInt() and 0xff
+                    val d = mfg[7].toInt() and 0xff
+                    if ((a or b or c or d) != 0) ip = "$a.$b.$c.$d"
+                    firmware = "${mfg[8].toInt() and 0xff}.${mfg[9].toInt() and 0xff}.${mfg[10].toInt() and 0xff}"
+                }
             }
 
             val old = _devices.value.firstOrNull { it.address == result.device.address }
@@ -117,6 +131,8 @@ class BleClient(context: Context) {
                 poolConnected = poolConnected,
                 wifiConnected = wifiConnected,
                 configured = configured,
+                ip = ip,
+                firmware = firmware,
             )
             // Sıralama sabit kalsın: MAC adresine göre artan sıra.
             // (RSSI/son görülme gibi değişen değerlere göre sıralamak listeyi sürekli zıplatıyordu.)
