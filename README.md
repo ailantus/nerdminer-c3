@@ -100,7 +100,7 @@ ESP32, ESP32-C3 ve ESP8266 firmware'leri aynı HTTP uçlarını sunar (`http://<
 
 Android uygulaması **Firmware** sekmesindeki OTA kartı:
 - Firmware kaynağı seçilebilir: **Otomatik** (kartın çipine göre gömülü imaj), **ESP32**, **ESP32-C3**, **ESP8266**, **GitHub** (depodaki `firmware/bin/` dosyasını indirir) veya **Dosya** (telefondan `.bin`).
-- "Ağda Ara" ile yerel ağdaki kartlar listelenir; kart seçilince IP dolar ve kartın çipi + yüklü yazılım sürümü (`v1.3.0`) gösterilir.
+- "Ağda Ara" ile yerel ağdaki kartlar listelenir; kart seçilince IP dolar ve kartın çipi + yüklü yazılım sürümü (`v1.4.0`) gösterilir.
 - USB-OTG kartında da gömülü ESP32 / ESP32-C3 / ESP8266 imajları seçilebilir (offset otomatik: 0x10000 veya ESP8266 için 0x0).
 
 OTA için ESP32/ESP32-C3 partition tablosu `partitions.csv`: `ota_0` @ 0x10000 (1.9 MB) ve `ota_1` @ 0x1F0000 (1.9 MB). ESP8266 kendi eboot düzenini kullanır. OTA sonrası NVS ayarları (WiFi/cüzdan/havuz) korunur.
@@ -132,6 +132,29 @@ Ortam değişkenleriyle de verilebilir: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`
 - Telegram komutları: `/durum`, `/kartlar`, `/tara`, `/yardim`
 - Bot token/chat ID koda gömülü değildir (komut satırı veya ortam değişkeni ile verilir)
 
+## Telegram bildirimi (kart üzerinde, v1.4.0)
+
+Kart kendi WiFi bağlantısıyla `api.telegram.org` adresine HTTPS ile mesaj gönderir; açık kalan bilgisayar/sunucu gerekmez.
+Ayarlar kartın NVS (ESP32/C3) veya EEPROM (ESP8266) alanında saklanır (repo varsayılanlarında token gömülü değildir).
+
+Komutlar (seri konsol, BLE ya da HTTP `/cmd?c=...`):
+
+| Komut | Açıklama |
+|---|---|
+| `tg <token>|<chat_id>` | Telegram bildirimini aç (varsayılan 30 dk özet) |
+| `tg <token>|<chat_id>|<dakika>` | Aç ve özet aralığını dakika olarak ayarla (1–1440) |
+| `tg test` | Hemen test mesajı gönder |
+| `tg off` | Bildirimi kapat |
+
+Gönderilen mesajlar:
+- `🟢 <model> v<fw> çevrimiçi` (IP, havuz, cüzdan) — ilk havuz bağlantısında
+- `🔴 Havuz bağlantısı koptu` / `🟢 Havuz bağlantısı geldi`
+- `🎉 BLOK BULUNDU!` (blok bulunursa)
+- `📊` periyodik özet: IP, WiFi/RSSI, havuz/zorluk, hız (kH/s), pay kabul/gönderilen (red), en iyi zorluk, sıcaklık, çalışma süresi
+
+`/stats` JSON'unda `"tg":1` (açık) / `"tg":0` (kapalı) alanı da bulunur.
+Android uygulamasında **Havuz** sekmesindeki “Telegram Bildirimi” kartından token, chat ID ve aralık girilip bağlı karta gönderilebilir (Kaydet / Test / Bildirimi Kapat).
+
 ## BLE reklam verisi (ESP32 / ESP32-C3)
 
 Manufacturer data (company id `0xFFFF`):
@@ -150,10 +173,10 @@ Manufacturer data (company id `0xFFFF`):
 
 | Dosya | Kart | Adres |
 |---|---|---|
-| `nerdminer-c3-firmware-v1.3.0.bin` | ESP32-C3 Super Mini | `0x10000` (önce `esp32c3-bootloader.bin` @ `0x0`, `esp32c3-partitions.bin` @ `0x8000`) |
-| `nerdminer-esp32-firmware-v1.3.0.bin` | Klasik ESP32 (CP210x/CH340) | `0x10000` |
-| `nerdminer-esp8266-firmware-v1.3.0.bin` | ESP8266 / NodeMCU | `0x0` |
-| `nerdminer-app-v1.3.apk` | Android uygulaması | — |
+| `nerdminer-c3-firmware-v1.4.0.bin` | ESP32-C3 Super Mini | `0x10000` (önce `esp32c3-bootloader.bin` @ `0x0`, `esp32c3-partitions.bin` @ `0x8000`) |
+| `nerdminer-esp32-firmware-v1.4.0.bin` | Klasik ESP32 (CP210x/CH340) | `0x10000` |
+| `nerdminer-esp8266-firmware-v1.4.0.bin` | ESP8266 / NodeMCU | `0x0` |
+| `nerdminer-app-v1.4.apk` | Android uygulaması | — |
 
 Sağlama toplamları: `firmware/bin/SHA256SUMS.txt`
 

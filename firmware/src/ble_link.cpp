@@ -13,6 +13,7 @@
 #include "app.h"
 #include "ble_link.h"
 #include "stratum.h"
+#include "telegram.h"
 #include "wifi_compat.h"
 
 void ble_send_stats_now() {}
@@ -67,6 +68,7 @@ static String http_stats_json() {
   json += ",\"chip\":\"ESP8266\"";
   json += ",\"mac\":\""; json += mac; json += "\"";
   json += ",\"mn\":"; json += (g_runtimeMining ? 1 : 0);
+  json += ",\"tg\":"; json += (telegram_enabled() ? 1 : 0);
   json += ",\"pc\":"; json += (stratum_connected() ? 1 : 0);
   json += ",\"pd\":"; json += String(s.difficulty, 6);
   json += ",\"rj\":"; json += s.rejects;
@@ -215,6 +217,7 @@ void http_tick() {
 
 #include "app.h"
 #include "stratum.h"
+#include "telegram.h"
 
 // Nordic UART Service (NUS) - NerdMinerBLE Android uygulamasıyla uyumlu.
 #define NUS_SERVICE_UUID "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
@@ -356,13 +359,13 @@ static void send_stats(double hashrateKh) {
       buf, sizeof(buf),
       "{\"hr\":%.1f,\"sh\":%u,\"vd\":%u,\"bd\":%.6g,\"tm\":%u,\"kh\":%llu,\"mh\":%llu,"
       "\"up\":%u,\"state\":%u,\"pool\":\"%s\",\"addr\":\"%s\",\"ssid\":\"%s\",\"rssi\":%d,\"ip\":\"%s\","
-      "\"name\":\"%s\",\"fw\":\"%s\",\"chip\":\"%s\",\"mac\":\"%s\",\"mn\":%d,\"pc\":%d,\"pd\":%.6g,\"rj\":%u,\"bl\":%u,\"hp\":%u,\"t\":%.1f}\n",
+      "\"name\":\"%s\",\"fw\":\"%s\",\"chip\":\"%s\",\"mac\":\"%s\",\"mn\":%d,\"tg\":%d,\"pc\":%d,\"pd\":%.6g,\"rj\":%u,\"bl\":%u,\"hp\":%u,\"t\":%.1f}\n",
       hashrateKh, (unsigned)s.shares, (unsigned)s.valids, s.bestDiff,
       (unsigned)s.templates, (unsigned long long)(s.hashes / 1000ULL),
       (unsigned long long)(s.hashes / 1000000ULL), (unsigned)s.uptimeSec,
       (unsigned)miner_state(), pool, g_config.btcAddress, g_config.wifiSsid, (int)s.rssi, s.ip,
       DEVICE_MODEL, FW_VERSION, ESP.getChipModel(), mac, g_runtimeMining ? 1 : 0,
-      stratum_connected() ? 1 : 0, s.difficulty, (unsigned)s.rejects, (unsigned)s.blocks,
+      telegram_enabled() ? 1 : 0, stratum_connected() ? 1 : 0, s.difficulty, (unsigned)s.rejects, (unsigned)s.blocks,
       (unsigned)ESP.getFreeHeap(), (double)s.temperature);
 
   if (n > 0)
@@ -409,6 +412,7 @@ static String http_stats_json32() {
   json += ",\"chip\":\""; json += ESP.getChipModel(); json += "\"";
   json += ",\"mac\":\""; json += mac; json += "\"";
   json += ",\"mn\":"; json += (g_runtimeMining ? 1 : 0);
+  json += ",\"tg\":"; json += (telegram_enabled() ? 1 : 0);
   json += ",\"pc\":"; json += (stratum_connected() ? 1 : 0);
   json += ",\"pd\":"; json += String(s.difficulty, 6);
   json += ",\"rj\":"; json += s.rejects;
