@@ -105,6 +105,33 @@ Android uygulaması **Firmware** sekmesindeki OTA kartı:
 
 OTA için ESP32/ESP32-C3 partition tablosu `partitions.csv`: `ota_0` @ 0x10000 (1.9 MB) ve `ota_1` @ 0x1F0000 (1.9 MB). ESP8266 kendi eboot düzenini kullanır. OTA sonrası NVS ayarları (WiFi/cüzdan/havuz) korunur.
 
+## Telegram ile takip (`tools/telegram_watch.py`)
+
+Yerel ağdaki kartları HTTP `/stats` üzerinden okuyup Telegram'a raporlar. Python 3 standart kütüphanesi dışında ek kurulum gerekmez.
+
+```bash
+python3 tools/telegram_watch.py --token <BOT_TOKEN> --chat-id <CHAT_ID>
+```
+
+Windows: `py tools\telegram_watch.py --token ... --chat-id ...`
+
+Ortam değişkenleriyle de verilebilir: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`.
+
+| Seçenek | Varsayılan | Açıklama |
+|---|---|---|
+| `--interval` | `300` | Özet mesaj aralığı (sn) |
+| `--scan-every` | `300` | Ağ tarama aralığı (sn) |
+| `--poll` | `15` | Bilinen kartları sorgulama aralığı (sn) |
+| `--subnet` | otomatik | Ağ öneki, örn. `192.168.1` |
+| `--once` | — | Bir kez özet gönderip çıkar |
+
+Özellikler:
+- `/24` ağı taranır, kartlar otomatik bulunur (yeni kartlar da eklenir)
+- Periyodik özet: kart başına IP, model, firmware sürümü, havuz durumu, kH/s, pay kabul/gönderilen (red), sıcaklık, RSSI, çalışma süresi
+- Anında uyarı: kart çevrimdışı oldu / geri geldi, yeni kart bulundu, firmware sürümü değişti
+- Telegram komutları: `/durum`, `/kartlar`, `/tara`, `/yardim`
+- Bot token/chat ID koda gömülü değildir (komut satırı veya ortam değişkeni ile verilir)
+
 ## BLE reklam verisi (ESP32 / ESP32-C3)
 
 Manufacturer data (company id `0xFFFF`):
