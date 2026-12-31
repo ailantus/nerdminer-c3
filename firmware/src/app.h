@@ -5,7 +5,7 @@
 
 #include "target.h"
 
-#define FW_VERSION "1.4.0"
+#define FW_VERSION "1.3.0"
 #define BLE_DEVICE_NAME "NerdMiner-C3"
 
 // Kart modeli (uygulamada isim olarak gösterilir)
@@ -70,10 +70,6 @@ struct Config {
   char btcAddress[96];
   char poolPass[32];
   bool miningEnabled;
-  // Telegram bildirimi (kart kendisi gonderir; acik kalan bilgisayar gerekmez)
-  char tgToken[64];
-  char tgChatId[32];
-  uint16_t tgIntervalMin; // 0 = kapali
 };
 
 struct AppSnapshot {

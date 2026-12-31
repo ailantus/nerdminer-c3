@@ -321,22 +321,7 @@ fun NerdMinerApp(ble: BleClient) {
                         httpConnected -> "WiFi / HTTP"
                         else -> null
                     }
-                    HavuzScreen(
-                        stats = activeStats,
-                        source = source,
-                        onSendCommand = { cmd ->
-                            if (state is BleState.Ready) {
-                                ble.sendCommand(cmd)
-                                ble.requestStats()
-                            } else if (httpConnected) {
-                                httpScope.launch {
-                                    HttpMinerClient.sendCommand(httpIp, cmd)
-                                    delay(900)
-                                    httpStats = HttpMinerClient.fetchStats(httpIp) ?: httpStats
-                                }
-                            }
-                        },
-                    )
+                    HavuzScreen(stats = activeStats, source = source)
                 }
 
                 else -> FirmwareScreen()
@@ -754,18 +739,7 @@ private fun isBtcAddress(addr: String): Boolean =
  * havuza bağlı cihaz listesi.
  */
 @Composable
-private fun HavuzScreen(
-    stats: MinerStats?,
-    source: String?,
-    onSendCommand: (String) -> Unit = {},
-) {
-    val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("nerdminer", Context.MODE_PRIVATE) }
-    var tgToken by remember { mutableStateOf(prefs.getString("tg_token", "") ?: "") }
-    var tgChat by remember { mutableStateOf(prefs.getString("tg_chat", "") ?: "") }
-    var tgMin by remember { mutableStateOf((prefs.getInt("tg_min", 30)).toString()) }
-    var tgMsg by remember { mutableStateOf("") }
-
+private fun HavuzScreen(stats: MinerStats?, source: String?) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -802,10 +776,6 @@ private fun HavuzScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text("Firmware sürümü: v${stats.firmware.ifBlank { "?" }}", fontSize = 13.sp)
-                        Text(
-                            "Telegram bildirimi: ${if (stats.telegramEnabled) "Açık" else "Kapalı"}",
-                            fontSize = 13.sp,
-                        )
                         Text("Havuz: ${stats.pool.ifEmpty { "?" }}", fontSize = 13.sp)
                         Text(
                             "Bağlantı: ${if (stats.poolConnected) "Bağlı" else "Bağlı değil"} · ${stats.stateLabel}",
@@ -834,101 +804,6 @@ private fun HavuzScreen(
                 }
             }
         }
-        item(key = "telegram-card") {
-            val connected = stats != null
-            val interval = tgMin.trim().toIntOrNull()?.coerceIn(1, 1440) ?: 30
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Telegram Bildirimi", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            when (stats?.telegramEnabled) {
-                                true -> "Açık"
-                                false -> "Kapalı"
-                                null -> "Bağlı değil"
-                            },
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (stats?.telegramEnabled == true) MaterialTheme.colorScheme.secondary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Text(
-                        "Kart kendisi Telegram'a mesaj gönderir; açık kalan bilgisayar gerekmez. " +
-                            "Aşağıdaki bilgiler bağlı karta gönderilir.",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedTextField(
-                        value = tgToken,
-                        onValueChange = { tgToken = it },
-                        label = { Text("Bot token") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = tgChat,
-                            onValueChange = { tgChat = it },
-                            label = { Text("Chat ID") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = tgMin,
-                            onValueChange = { tgMin = it },
-                            label = { Text("Aralık (dk)") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = {
-                                if (tgToken.isBlank() || tgChat.isBlank()) {
-                                    tgMsg = "Bot token ve Chat ID girin"
-                                } else {
-                                    prefs.edit()
-                                        .putString("tg_token", tgToken.trim())
-                                        .putString("tg_chat", tgChat.trim())
-                                        .putInt("tg_min", interval)
-                                        .apply()
-                                    onSendCommand("tg ${tgToken.trim()}|${tgChat.trim()}|$interval")
-                                    tgMsg = "Karta gönderildi: tg ...|$interval dk"
-                                }
-                            },
-                            enabled = connected,
-                            modifier = Modifier.weight(1f),
-                        ) { Text("Kaydet") }
-                        OutlinedButton(
-                            onClick = {
-                                onSendCommand("tg test")
-                                tgMsg = "Test mesajı istendi"
-                            },
-                            enabled = connected,
-                            modifier = Modifier.weight(1f),
-                        ) { Text("Test") }
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            onSendCommand("tg off")
-                            tgMsg = "Telegram bildirimi kapatıldı"
-                        },
-                        enabled = connected,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Bildirimi Kapat") }
-                    if (tgMsg.isNotEmpty()) {
-                        Text(
-                            tgMsg,
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.secondary,
-                        )
-                    }
-                }
-            }
-        }
-
         item(key = "havuz-live") {
             PoolLiveCard(address = stats?.address ?: "")
         }

@@ -7,7 +7,6 @@
 #include "ota.h"
 #include "sha256.h"
 #include "stratum.h"
-#include "telegram.h"
 
 static char s_line[160];
 static size_t s_lineLen = 0;
@@ -240,7 +239,6 @@ void loop() {
   http_tick();
   ota_tick();
   ota_bin_tick();
-  telegram_tick();
 
   if (g_rebootRequest) {
     if (!s_rebootAt)

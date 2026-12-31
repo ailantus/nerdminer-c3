@@ -1,6 +1,5 @@
 #include "app.h"
 
-#include "telegram.h"
 #include "wifi_compat.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -86,29 +85,15 @@ static void nvs_report(const char *where) {
 #define CFG_MAGIC 0x4E434D31u  // "NCM1"
 #define CFG_EEPROM_SIZE 512
 
-static uint32_t crc_of(const void *data, size_t len) {
-  const uint8_t *p = reinterpret_cast<const uint8_t *>(data);
+static uint32_t cfg_crc(const Config &c) {
+  const uint8_t *p = reinterpret_cast<const uint8_t *>(&c);
   uint32_t h = 2166136261u;  // FNV-1a
-  for (size_t i = 0; i < len; i++) {
+  for (size_t i = 0; i < sizeof(Config); i++) {
     h ^= p[i];
     h *= 16777619u;
   }
   return h;
 }
-
-static uint32_t cfg_crc(const Config &c) { return crc_of(&c, sizeof(Config)); }
-
-// Eski (v1.3.0 ve öncesi) Config yapısı: EEPROM'daki kayıtlı ayarları
-// yeni yapıya taşıyabilmek için (alanlar aynı sırada, sona Telegram eklendi).
-struct ConfigV1 {
-  char wifiSsid[33];
-  char wifiPass[65];
-  char poolHost[64];
-  uint16_t poolPort;
-  char btcAddress[96];
-  char poolPass[32];
-  bool miningEnabled;
-};
 
 void config_load() {
   config_defaults();
@@ -123,16 +108,7 @@ void config_load() {
       g_config = c;
       Serial.println("[cfg] EEPROM'dan yüklendi");
     } else {
-      ConfigV1 old;
-      EEPROM.get(8, old);
-      if (crc == crc_of(&old, sizeof(old))) {
-        memset(&c, 0, sizeof(c));
-        memcpy(&c, &old, sizeof(old));
-        g_config = c;
-        Serial.println("[cfg] EEPROM (eski sürüm) yüklendi, yeni yapıya taşındı");
-      } else {
-        Serial.println("[cfg] EEPROM CRC hatası, varsayılanlar kullanılıyor");
-      }
+      Serial.println("[cfg] EEPROM CRC hatası, varsayılanlar kullanılıyor");
     }
   } else {
     Serial.println("[cfg] EEPROM'da kayıt yok, varsayılanlar kullanılıyor");
@@ -178,9 +154,6 @@ void config_load() {
   copy_str(g_config.poolPass, sizeof(g_config.poolPass),
            p.getString("poolpass", g_config.poolPass).c_str());
   g_config.miningEnabled = p.getBool("mining", true);
-  copy_str(g_config.tgToken, sizeof(g_config.tgToken), p.getString("tgtoken", "").c_str());
-  copy_str(g_config.tgChatId, sizeof(g_config.tgChatId), p.getString("tgchat", "").c_str());
-  g_config.tgIntervalMin = p.getUShort("tgmin", 0);
   p.end();
   g_runtimeMining = g_config.miningEnabled;
   s_bootMs = millis();
@@ -202,9 +175,6 @@ void config_save() {
   size_t r5 = p.putString("addr", g_config.btcAddress);
   size_t r6 = p.putString("poolpass", g_config.poolPass);
   size_t r7 = p.putBool("mining", g_config.miningEnabled);
-  size_t r8 = p.putString("tgtoken", g_config.tgToken);
-  size_t r9 = p.putString("tgchat", g_config.tgChatId);
-  size_t r10 = p.putUShort("tgmin", g_config.tgIntervalMin);
   p.end();
 
   bool ok = true;
@@ -215,9 +185,6 @@ void config_save() {
   if (g_config.btcAddress[0] && !r5) ok = false;
   if (g_config.poolPass[0] && !r6) ok = false;
   if (!r7) ok = false;
-  if (g_config.tgToken[0] && !r8) ok = false;
-  if (g_config.tgChatId[0] && !r9) ok = false;
-  if (!r10) ok = false;
 
   if (!ok) {
     Serial.printf("[cfg] NVS yazma hatası! (ssid=%u pass=%u pool=%u port=%u addr=%u ppass=%u mining=%u)\n",
@@ -450,46 +417,6 @@ AppCommandResult app_command(const char *line) {
   if (!strncmp(line, "pass ", 5)) {
     const char *a = skip_spaces(line + 5);
     copy_str(g_config.poolPass, sizeof(g_config.poolPass), a);
-    config_save();
-    return APP_CMD_OK;
-  }
-
-  // Telegram bildirimi:
-  //   tg <token>|<chat_id>            -> aç (varsayılan 30 dk özet)
-  //   tg <token>|<chat_id>|<dakika>   -> aç, özet aralığı dakika
-  //   tg off                            -> kapat
-  //   tg test                           -> hemen test mesajı gönder
-  if (!strncmp(line, "tg ", 3)) {
-    const char *arg = skip_spaces(line + 3);
-    if (!*arg)
-      return APP_CMD_UNKNOWN;
-    if (!strcmp(arg, "off") || !strcmp(arg, "kapat")) {
-      g_config.tgToken[0] = 0;
-      g_config.tgChatId[0] = 0;
-      g_config.tgIntervalMin = 0;
-      config_save();
-      return APP_CMD_OK;
-    }
-    if (!strcmp(arg, "test")) {
-      telegram_request_test();
-      return APP_CMD_OK;
-    }
-    char tok[64], rest[32];
-    split_pipe(arg, tok, sizeof(tok), rest, sizeof(rest));
-    if (!tok[0] || !rest[0])
-      return APP_CMD_UNKNOWN;
-    char chat[32], mins[8];
-    split_pipe(rest, chat, sizeof(chat), mins, sizeof(mins));
-    if (!chat[0])
-      return APP_CMD_UNKNOWN;
-    copy_str(g_config.tgToken, sizeof(g_config.tgToken), tok);
-    copy_str(g_config.tgChatId, sizeof(g_config.tgChatId), chat);
-    long m = mins[0] ? atol(mins) : 30;
-    if (m < 1)
-      m = 1;
-    if (m > 1440)
-      m = 1440;
-    g_config.tgIntervalMin = (uint16_t)m;
     config_save();
     return APP_CMD_OK;
   }
