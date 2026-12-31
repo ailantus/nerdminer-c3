@@ -238,6 +238,7 @@ void loop() {
 #endif
   http_tick();
   ota_tick();
+  ota_bin_tick();
 
   if (g_rebootRequest) {
     if (!s_rebootAt)

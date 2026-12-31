@@ -149,6 +149,8 @@ static void http_handle_update_upload() {
   HTTPUpload &up = s_server.upload();
   if (up.status == UPLOAD_FILE_START) {
     Serial.printf("[ota] yukleme basladi: %s\n", up.filename.c_str());
+    // Varsayilan istemci okuma zaman asimi 3 sn; flash yazarken dolmasin.
+    s_server.client().setTimeout(30000);
     uint32_t maxSpace = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;
     if (!Update.begin(maxSpace)) {
       Update.printError(Serial);
@@ -490,6 +492,8 @@ static void http_handle_update_upload32() {
   HTTPUpload &up = s_httpServer.upload();
   if (up.status == UPLOAD_FILE_START) {
     Serial.printf("[ota] yukleme basladi: %s\n", up.filename.c_str());
+    // Varsayilan istemci okuma zaman asimi 3 sn; flash yazarken dolmasin.
+    s_httpServer.client().setTimeout(30000);
     if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
       Update.printError(Serial);
     }

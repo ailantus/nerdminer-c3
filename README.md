@@ -93,6 +93,15 @@ ESP32, ESP32-C3 ve ESP8266 firmware'leri aynı HTTP uçlarını sunar (`http://<
    pio run -e esp32-c3-super-mini-ota -t upload --upload-port <kart-ip>
    ```
    (hostname `NerdMiner-C3`, port `3232`, şifre `nerdminer`; `-e esp32dev-ota` veya `-e esp8266-ota` da var.)
+3. **Ham (binary) OTA – TCP 3233 (uygulamanın kullandığı yol, önerilen):**
+   - İstemci `OTABIN <bayt>\n` gönderir, ardından tam `<bayt>` kadar firmware verisi gelir.
+   - Cihaz `OK OTA tamamlandi` (veya `HATA ...`) ile yanıtlar ve başarıda yeniden başlar.
+   - ESP32/C3'teki WebServer multipart yüklemesinin bayt-bayt işleme ve 5 sn okuma zaman aşımı sorununu aşar; `Update` ile doğrudan büyük bloklarla yazar.
+
+Android uygulaması **Firmware** sekmesindeki OTA kartı:
+- Firmware kaynağı seçilebilir: **Otomatik** (kartın çipine göre gömülü imaj), **ESP32**, **ESP32-C3**, **ESP8266**, **GitHub** (depodaki `firmware/bin/` dosyasını indirir) veya **Dosya** (telefondan `.bin`).
+- "Ağda Ara" ile yerel ağdaki kartlar listelenir; kart seçilince IP dolar ve kartın çipi + yüklü yazılım sürümü (`v1.0.0`) gösterilir.
+- USB-OTG kartında da gömülü ESP32 / ESP32-C3 / ESP8266 imajları seçilebilir (offset otomatik: 0x10000 veya ESP8266 için 0x0).
 
 OTA için ESP32/ESP32-C3 partition tablosu `partitions.csv`: `ota_0` @ 0x10000 (1.9 MB) ve `ota_1` @ 0x1F0000 (1.9 MB). ESP8266 kendi eboot düzenini kullanır. OTA sonrası NVS ayarları (WiFi/cüzdan/havuz) korunur.
 

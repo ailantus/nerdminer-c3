@@ -47,6 +47,48 @@ object HttpMinerClient {
         if (code in 200..299) text else null
     }.getOrNull()
 
+    // GitHub'daki derlenmiş firmware dosyaları (depo: ailantus/nerdminer-c3)
+    const val GITHUB_RAW_FIRMWARE_BASE =
+        "https://raw.githubusercontent.com/ailantus/nerdminer-c3/main/firmware/bin/"
+
+    /** Çip adına (ESP32-C3 / ESP32 / ESP8266) göre gömülü asset adı. */
+    fun assetForChip(chip: String): String = when {
+        chip.contains("ESP8266", ignoreCase = true) -> "firmware_esp8266.bin"
+        chip.contains("C3", ignoreCase = true) -> "firmware_c3.bin"
+        chip.contains("ESP32", ignoreCase = true) -> "firmware.bin"
+        else -> "firmware_c3.bin"
+    }
+
+    /** Çip adına göre GitHub'daki firmware dosyası / tam adresi. */
+    fun githubFileForChip(chip: String): String = when {
+        chip.contains("ESP8266", ignoreCase = true) -> "nerdminer-esp8266-firmware-v1.0.0.bin"
+        chip.contains("C3", ignoreCase = true) -> "nerdminer-c3-firmware-v1.0.0.bin"
+        else -> "nerdminer-esp32-firmware-v1.0.0.bin"
+    }
+
+    fun githubUrlForChip(chip: String): String = GITHUB_RAW_FIRMWARE_BASE + githubFileForChip(chip)
+
+    /** Verilen URL'den ikili veri indirir (GitHub ham firmware). */
+    suspend fun downloadBytes(url: String, timeoutMs: Int = 15000): ByteArray? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 10000
+                    readTimeout = timeoutMs
+                    instanceFollowRedirects = true
+                    useCaches = false
+                    setRequestProperty("User-Agent", "NerdMinerBLE/1.0 (Android)")
+                }
+                try {
+                    val code = conn.responseCode
+                    if (code in 200..299) conn.inputStream.use { it.readBytes() } else null
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrNull()
+        }
+
     suspend fun fetchStats(ip: String, timeoutMs: Int = 4000): MinerStats? = withContext(Dispatchers.IO) {
         val host = normalize(ip)
         if (host.isEmpty()) return@withContext null
@@ -62,11 +104,95 @@ object HttpMinerClient {
     }
 
     /**
-     * OTA firmware yükleme: HTTP multipart/form-data → POST http://<ip>/update
-     * (form alanı: "update"). Cihaz yüklemeyi bitirince kendini yeniden başlatır.
+     * OTA firmware yükleme:
+     *  1) Önce hızlı ham (binary) kanal: TCP 3233 → "OTABIN <boyut>\n" + firmware baytları
+     *     (ESP32 WebServer'ın bayt-bayt multipart yüklemesinden çok daha güvenilir).
+     *  2) Olmazsa HTTP multipart: POST http://<ip>/update (form alanı: "update").
+     * Cihaz yüklemeyi bitirince kendini yeniden başlatır.
      * Dönüş: başarılı mı, açıklama mesajı.
      */
     suspend fun uploadFirmware(
+        ip: String,
+        bytes: ByteArray,
+        filename: String,
+        onProgress: (Int) -> Unit = {}
+    ): Pair<Boolean, String> {
+        val raw = uploadFirmwareRaw(ip, bytes, onProgress)
+        if (raw.first) return raw
+        // Ham kanal çalışmadıysa (eski firmware olabilir) HTTP /update denenir.
+        val http = uploadFirmwareHttp(ip, bytes, filename, onProgress)
+        return if (http.first) http
+        else Pair(false, "ham: ${raw.second} · http: ${http.second}")
+    }
+
+    /**
+     * Ham (binary) OTA: TCP 3233.
+     * İstemci "OTABIN <bayt>\n" gönderir, ardından firmware gelir; cihaz
+     * "OK OTA tamamlandi" (veya "HATA ...") ile yanıtlar.
+     */
+    suspend fun uploadFirmwareRaw(
+        ip: String,
+        bytes: ByteArray,
+        onProgress: (Int) -> Unit = {}
+    ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val host = normalize(ip)
+        if (host.isEmpty()) return@withContext Pair(false, "IP adresi boş")
+        if (bytes.isEmpty()) return@withContext Pair(false, "Firmware dosyası boş")
+        var sock: java.net.Socket? = null
+        try {
+            sock = java.net.Socket()
+            sock.tcpNoDelay = true
+            sock.connect(java.net.InetSocketAddress(host, 3233), 5000)
+            sock.soTimeout = 90000
+            val out = sock.getOutputStream()
+            val inp = sock.getInputStream()
+            out.write("OTABIN ${bytes.size}\n".toByteArray(Charsets.US_ASCII))
+            var sent = 0
+            val chunk = 2048
+            var lastPct = -1
+            while (sent < bytes.size) {
+                val n = minOf(chunk, bytes.size - sent)
+                out.write(bytes, sent, n)
+                sent += n
+                val pct = sent * 100 / bytes.size
+                if (pct != lastPct) {
+                    lastPct = pct
+                    onProgress(pct)
+                }
+            }
+            out.flush()
+            val sb = StringBuilder()
+            val buf = ByteArray(512)
+            val deadline = System.currentTimeMillis() + 90000
+            while (System.currentTimeMillis() < deadline) {
+                val n = try {
+                    inp.read(buf)
+                } catch (e: java.net.SocketTimeoutException) {
+                    -1
+                }
+                if (n < 0) break
+                if (n > 0) {
+                    sb.append(String(buf, 0, n, Charsets.UTF_8))
+                    if (sb.contains("\n")) break
+                }
+            }
+            val resp = sb.toString().trim()
+            if (resp.startsWith("OK")) Pair(true, resp)
+            else Pair(false, resp.ifEmpty { "yanıt yok" })
+        } catch (e: Exception) {
+            Pair(false, "${e.javaClass.simpleName}: ${e.message}")
+        } finally {
+            try {
+                sock?.close()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /**
+     * HTTP multipart/form-data OTA: POST http://<ip>/update (form alanı: "update").
+     */
+    suspend fun uploadFirmwareHttp(
         ip: String,
         bytes: ByteArray,
         filename: String,
@@ -89,7 +215,7 @@ object HttpMinerClient {
             (URL("http://$host/update").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 5000
-                readTimeout = 30000
+                readTimeout = 60000
                 doOutput = true
                 useCaches = false
                 setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")

@@ -5,3 +5,4 @@
 //  - HTTP OTA: http://<kart-ip>/update sayfasındaki formdan .bin yükleme (ble_link.cpp)
 void ota_start();
 void ota_tick();
+void ota_bin_tick();

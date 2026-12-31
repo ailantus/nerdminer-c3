@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -97,6 +99,7 @@ fun FirmwareScreen(modifier: Modifier = Modifier) {
     var offsetHex by remember { mutableStateOf("10000") }
     var fileUri by remember { mutableStateOf<Uri?>(null) }
     var fileName by remember { mutableStateOf("Gömülü firmware (firmware.bin)") }
+    var embeddedAsset by remember { mutableStateOf("firmware.bin") }
     var firmwareAsset by remember { mutableStateOf<ByteArray?>(null) }
     var showResetConfirm by remember { mutableStateOf(false) }
 
@@ -111,6 +114,8 @@ fun FirmwareScreen(modifier: Modifier = Modifier) {
     var otaMessage by remember { mutableStateOf("") }
     var otaUri by remember { mutableStateOf<Uri?>(null) }
     var otaName by remember { mutableStateOf("") }
+    // OTA firmware kaynağı: auto | esp32 | esp32c3 | esp8266 | github | file
+    var otaSource by remember { mutableStateOf("auto") }
 
     val logFlow = remember { MutableStateFlow("") }
     val logText by logFlow.collectAsState()
@@ -125,13 +130,17 @@ fun FirmwareScreen(modifier: Modifier = Modifier) {
 
     LaunchedEffect(Unit) {
         refreshPorts()
+    }
+
+    LaunchedEffect(embeddedAsset) {
         withContext(Dispatchers.IO) {
             try {
-                val bytes = context.assets.open("firmware.bin").readBytes()
+                val bytes = context.assets.open(embeddedAsset).readBytes()
                 firmwareAsset = bytes
-                appendLog("Gömülü firmware hazır: ${bytes.size} byte\n")
+                appendLog("Gömülü firmware hazır: $embeddedAsset (${bytes.size} byte)\n")
             } catch (e: Exception) {
-                appendLog("Gömülü firmware bulunamadı: ${e.message}\n")
+                firmwareAsset = null
+                appendLog("Gömülü firmware bulunamadı ($embeddedAsset): ${e.message}\n")
             }
         }
     }
@@ -245,7 +254,7 @@ fun FirmwareScreen(modifier: Modifier = Modifier) {
                         firmwareAsset ?: throw IOException("Gömülü firmware yok")
                     }
                     val offset = offsetHex.trim().removePrefix("0x").toLong(16)
-                    val name = if (fileUri != null) fileName else "firmware.bin"
+                    val name = if (fileUri != null) fileName else embeddedAsset
                     appendLog("Firmware: $name (${data.size} byte), offset 0x${offset.toString(16)}\n")
 
                     val logger = object : EspLog {
@@ -291,6 +300,7 @@ fun FirmwareScreen(modifier: Modifier = Modifier) {
         if (uri != null) {
             otaUri = uri
             otaName = queryDisplayName(context, uri)
+            otaSource = "file"
         }
     }
 
@@ -344,17 +354,37 @@ fun FirmwareScreen(modifier: Modifier = Modifier) {
         scope.launch {
             try {
                 val (data, name) = withContext(Dispatchers.IO) {
-                    if (otaUri != null) {
+                    if (otaSource == "file" && otaUri == null) {
+                        throw IOException("Dosya seçilmedi – 'Dosya' kaynağından bir .bin dosyası seçin")
+                    }
+                    if (otaSource == "file" && otaUri != null) {
                         val b = context.contentResolver.openInputStream(otaUri!!)?.use { it.readBytes() }
                             ?: throw IOException("Dosya okunamadı")
                         Pair(b, otaName.ifBlank { "firmware.bin" })
                     } else {
-                        // Gömülü firmware: kartın çipine göre ESP32-C3 veya ESP32 imajı
+                        // Kartın çipini öğren (ESP32-C3 / ESP32 / ESP8266)
                         val st = otaStats ?: HttpMinerClient.fetchStats(ip)
                         if (st != null) otaStats = st
-                        val isC3 = st?.chip?.contains("C3", ignoreCase = true) == true
-                        val asset = if (isC3) "firmware_c3.bin" else "firmware.bin"
-                        Pair(context.assets.open(asset).readBytes(), asset)
+                        val chip = st?.chip ?: ""
+                        if (otaSource == "auto" && st == null) {
+                            throw IOException("Kart bilgisi alınamadı: $ip – önce Kontrol'e basın ya da kaynağı seçin")
+                        }
+                        when (otaSource) {
+                            "github" -> {
+                                val url = HttpMinerClient.githubUrlForChip(chip)
+                                val b = HttpMinerClient.downloadBytes(url)
+                                    ?: throw IOException("GitHub'dan indirilemedi: $url")
+                                Pair(b, HttpMinerClient.githubFileForChip(chip))
+                            }
+                            "esp32" -> Pair(context.assets.open("firmware.bin").readBytes(), "firmware.bin")
+                            "esp32c3" -> Pair(context.assets.open("firmware_c3.bin").readBytes(), "firmware_c3.bin")
+                            "esp8266" -> Pair(context.assets.open("firmware_esp8266.bin").readBytes(), "firmware_esp8266.bin")
+                            else -> {
+                                // auto: kartın çipine göre gömülü imaj
+                                val asset = HttpMinerClient.assetForChip(chip)
+                                Pair(context.assets.open(asset).readBytes(), asset)
+                            }
+                        }
                     }
                 }
                 appendLog("[OTA] Yükleniyor: $name (${data.size} bayt) → $ip\n")
@@ -495,15 +525,55 @@ fun FirmwareScreen(modifier: Modifier = Modifier) {
                 }
 
                 Text(
-                    if (otaUri != null) "Firmware kaynağı: ${otaName.ifEmpty { "seçilen dosya" }}"
-                    else "Firmware kaynağı: gömülü (karta göre ESP32-C3 / ESP32)",
+                    "Firmware kaynağı:",
                     fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
                 )
-                if (otaUri != null) {
-                    TextButton(onClick = { otaUri = null; otaName = "" }) {
-                        Text("Gömülü firmware kullan")
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val otaSources = listOf(
+                        "auto" to "Otomatik",
+                        "esp32" to "ESP32",
+                        "esp32c3" to "ESP32-C3",
+                        "esp8266" to "ESP8266",
+                        "github" to "GitHub",
+                        "file" to "Dosya"
+                    )
+                    for ((srcKey, srcLabel) in otaSources) {
+                        FilterChip(
+                            selected = otaSource == srcKey,
+                            onClick = {
+                                if (srcKey == "file") {
+                                    otaFilePicker.launch(arrayOf("*/*"))
+                                } else {
+                                    otaUri = null
+                                    otaName = ""
+                                    otaSource = srcKey
+                                }
+                            },
+                            label = { Text(srcLabel, fontSize = 11.sp) },
+                        )
                     }
                 }
+                Text(
+                    when (otaSource) {
+                        "github" ->
+                            "GitHub: ${HttpMinerClient.GITHUB_RAW_FIRMWARE_BASE} – kartın çipine göre " +
+                                "ESP32-C3 / ESP32 / ESP8266 dosyası indirilir"
+                        "esp32" -> "Gömülü: firmware.bin (ESP32)"
+                        "esp32c3" -> "Gömülü: firmware_c3.bin (ESP32-C3)"
+                        "esp8266" -> "Gömülü: firmware_esp8266.bin (ESP8266)"
+                        "file" -> "Seçilen dosya: ${otaName.ifEmpty { "henüz seçilmedi" }}"
+                        else ->
+                            "Gömülü, kartın çipine göre otomatik (ESP32-C3 / ESP32 / ESP8266)" +
+                                (otaStats?.let { " – algılanan: ${it.chip}" } ?: "")
+                    },
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
 
                 LinearProgressIndicator(
                     progress = { otaProgress },
@@ -604,7 +674,34 @@ fun FirmwareScreen(modifier: Modifier = Modifier) {
 
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Firmware Yükle", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text("USB ile Firmware Yükle", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text(
+                        "Gömülü firmware seç (hepsi yeni OTA destekli):",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val embeddedOptions = listOf(
+                            "firmware.bin" to "ESP32",
+                            "firmware_c3.bin" to "ESP32-C3",
+                            "firmware_esp8266.bin" to "ESP8266"
+                        )
+                        for ((asset, chipLabel) in embeddedOptions) {
+                            FilterChip(
+                                selected = fileUri == null && embeddedAsset == asset,
+                                onClick = {
+                                    fileUri = null
+                                    embeddedAsset = asset
+                                    offsetHex = if (asset == "firmware_esp8266.bin") "0" else "10000"
+                                },
+                                label = { Text(chipLabel, fontSize = 11.sp) },
+                            )
+                        }
+                    }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -620,7 +717,10 @@ fun FirmwareScreen(modifier: Modifier = Modifier) {
                             onClick = { filePicker.launch(arrayOf("*/*")) },
                         ) { Text("Dosya Seç") }
                     }
-                    Text(fileName, fontSize = 12.sp)
+                    Text(
+                        if (fileUri != null) fileName else "Gömülü firmware: $embeddedAsset",
+                        fontSize = 12.sp,
+                    )
                     LinearProgressIndicator(
                         progress = { progress },
                         modifier = Modifier.fillMaxWidth(),
