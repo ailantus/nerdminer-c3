@@ -70,7 +70,7 @@ ESP32, ESP32-C3 ve ESP8266 firmware'leri aynı HTTP uçlarını sunar (`http://<
 
 | Uç | Açıklama |
 |---|---|
-| `GET /stats` | BLE istatistik JSON'unun aynısı (`hr`, `sh`, `vd`, `bd`, `kh`, `up`, `state`, `pool`, `addr`, `ip`, `chip`, `mac`, `pc`, `pd`…) |
+| `GET /stats` | BLE istatistik JSON'unun aynısı (`hr`, `sh`, `vd`, `bd`, `kh`, `up`, `state`, `pool`, `addr`, `ip`, `name`, `fw`, `chip`, `mac`, `pc`, `pd`…) |
 | `GET /cmd?c=<komut>` | Seri konsol ile aynı komutlar: `stats`, `start`, `stop`, `reboot`, `reset`, `wifi <ssid>\|<şifre>`, `pool <host>\|<port>`, `addr <btc_adresi>` |
 | `GET /` | Küçük durum sayfası (OTA güncelleme linkiyle) |
 | `GET /update` | OTA firmware güncelleme formu (tarayıcıdan `.bin` yükleme) |

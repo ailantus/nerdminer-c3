@@ -62,6 +62,7 @@ static String http_stats_json() {
   json += ",\"ssid\":\""; json += ssid; json += "\"";
   json += ",\"rssi\":"; json += (int)s.rssi;
   json += ",\"ip\":\""; json += s.ip; json += "\"";
+  json += ",\"name\":\"" BLE_DEVICE_NAME "\"";
   json += ",\"fw\":\"" FW_VERSION "\"";
   json += ",\"chip\":\"ESP8266\"";
   json += ",\"mac\":\""; json += mac; json += "\"";
@@ -355,12 +356,12 @@ static void send_stats(double hashrateKh) {
       buf, sizeof(buf),
       "{\"hr\":%.1f,\"sh\":%u,\"vd\":%u,\"bd\":%.6g,\"tm\":%u,\"kh\":%llu,\"mh\":%llu,"
       "\"up\":%u,\"state\":%u,\"pool\":\"%s\",\"addr\":\"%s\",\"ssid\":\"%s\",\"rssi\":%d,\"ip\":\"%s\","
-      "\"fw\":\"%s\",\"chip\":\"%s\",\"mac\":\"%s\",\"mn\":%d,\"pc\":%d,\"pd\":%.6g,\"rj\":%u,\"bl\":%u,\"hp\":%u,\"t\":%.1f}\n",
+      "\"name\":\"%s\",\"fw\":\"%s\",\"chip\":\"%s\",\"mac\":\"%s\",\"mn\":%d,\"pc\":%d,\"pd\":%.6g,\"rj\":%u,\"bl\":%u,\"hp\":%u,\"t\":%.1f}\n",
       hashrateKh, (unsigned)s.shares, (unsigned)s.valids, s.bestDiff,
       (unsigned)s.templates, (unsigned long long)(s.hashes / 1000ULL),
       (unsigned long long)(s.hashes / 1000000ULL), (unsigned)s.uptimeSec,
       (unsigned)miner_state(), pool, g_config.btcAddress, g_config.wifiSsid, (int)s.rssi, s.ip,
-      FW_VERSION, ESP.getChipModel(), mac, g_runtimeMining ? 1 : 0,
+      BLE_DEVICE_NAME, FW_VERSION, ESP.getChipModel(), mac, g_runtimeMining ? 1 : 0,
       stratum_connected() ? 1 : 0, s.difficulty, (unsigned)s.rejects, (unsigned)s.blocks,
       (unsigned)ESP.getFreeHeap(), (double)s.temperature);
 
@@ -403,6 +404,7 @@ static String http_stats_json32() {
   json += ",\"ssid\":\""; json += g_config.wifiSsid; json += "\"";
   json += ",\"rssi\":"; json += (int)s.rssi;
   json += ",\"ip\":\""; json += s.ip; json += "\"";
+  json += ",\"name\":\"" BLE_DEVICE_NAME "\"";
   json += ",\"fw\":\"" FW_VERSION "\"";
   json += ",\"chip\":\""; json += ESP.getChipModel(); json += "\"";
   json += ",\"mac\":\""; json += mac; json += "\"";

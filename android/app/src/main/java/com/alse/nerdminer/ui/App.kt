@@ -438,7 +438,7 @@ private fun HttpFoundCard(card: HttpMinerClient.FoundCard, onSelect: (String) ->
             containerColor = MaterialTheme.colorScheme.surfaceVariant,
         ),
     ) {
-        Column(Modifier.padding(12.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier
@@ -448,32 +448,49 @@ private fun HttpFoundCard(card: HttpMinerClient.FoundCard, onSelect: (String) ->
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    buildString {
-                        append(card.ip)
-                        if (st.chip.isNotEmpty()) append(" · ${st.chip}")
-                        if (st.mac.isNotEmpty()) append(" · ${st.mac}")
-                    },
+                    "Ad: ${st.name}",
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp,
                 )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "Bağlan →",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
             }
             Text(
-                buildString {
-                    append(st.stateLabel)
-                    append(" · ")
-                    append(String.format(Locale.US, "%.1f", st.hashrateKh))
-                    append(" kH/s · pay ${st.valids}/${st.shares} (red ${st.rejects})")
-                },
+                "IP: ${card.ip}",
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                "MAC: ${st.mac.ifBlank { "?" }} · Çip: ${st.chip.ifBlank { "?" }} · v${st.firmware.ifBlank { "?" }}",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                "Pay (kabul/gönderilen): ${st.valids}/${st.shares} · Red: ${st.rejects}",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                "${st.stateLabel} · ${String.format(Locale.US, "%.1f", st.hashrateKh)} kH/s · en iyi ${formatDiff(st.bestDiff)}",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
                 buildString {
-                    if (st.pool.isNotEmpty()) append(st.pool)
-                    if (st.firmware.isNotBlank()) append(" · v${st.firmware}")
-                    append(" · ${st.rssi} dBm · ")
-                    append(String.format(Locale.US, "%.0f", st.temperature))
-                    append("°C · ")
+                    append("Havuz: ${st.pool.ifEmpty { "?" }}")
+                    append(" · ${st.rssi} dBm")
+                    if (st.temperature > 0.0) {
+                        append(" · ")
+                        append(String.format(Locale.US, "%.0f", st.temperature))
+                        append("°C")
+                    }
+                    append(" · ")
                     if (card.online) {
                         append("canlı ")
                         append(java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date(card.lastUpdate)))
@@ -532,9 +549,15 @@ private fun BleDeviceCard(device: BleDevice, onConnect: (BleDevice) -> Unit) {
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    "${device.name} · ${device.address} · ${device.rssi} dBm",
+                    "Ad: ${device.name}",
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp,
+                )
+                Text(
+                    "MAC: ${device.address} · RSSI: ${device.rssi} dBm",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.primary,
                 )
                 Text(
                     buildString {
@@ -561,7 +584,7 @@ private fun BleDeviceCard(device: BleDevice, onConnect: (BleDevice) -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Text("Bağlan", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("Bağlan →", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
         }
     }
 }

@@ -89,7 +89,7 @@ object HttpMinerClient {
             }.getOrNull()
         }
 
-    suspend fun fetchStats(ip: String, timeoutMs: Int = 4000): MinerStats? = withContext(Dispatchers.IO) {
+    suspend fun fetchStats(ip: String, timeoutMs: Int = 5000): MinerStats? = withContext(Dispatchers.IO) {
         val host = normalize(ip)
         if (host.isEmpty()) return@withContext null
         val text = getText("http://$host/stats", timeoutMs) ?: return@withContext null
@@ -292,13 +292,13 @@ object HttpMinerClient {
     suspend fun scanLocalSubnet(): List<FoundCard> = withContext(Dispatchers.IO) {
         val local = localIpv4() ?: return@withContext emptyList()
         val prefix = local.substringBeforeLast(".") + "."
-        val semaphore = Semaphore(32)
+        val semaphore = Semaphore(64)
 
         val candidates = (1..254).map { host ->
             async {
                 semaphore.withPermit {
                     val ip = prefix + host
-                    val stats = fetchStats(ip, timeoutMs = 1500)
+                    val stats = fetchStats(ip, timeoutMs = 5000)
                     if (stats != null && (stats.chip.isNotEmpty() || stats.mac.isNotEmpty())) {
                         FoundCard(ip = ip, stats = stats, online = true)
                     } else {
@@ -322,7 +322,7 @@ object HttpMinerClient {
     suspend fun refreshFound(found: List<FoundCard>): List<FoundCard> = coroutineScope {
         found.map { card ->
             async {
-                val st = fetchStats(card.ip, timeoutMs = 1500)
+                val st = fetchStats(card.ip, timeoutMs = 5000)
                 if (st != null) {
                     card.copy(stats = st, online = true, lastUpdate = System.currentTimeMillis())
                 } else {
