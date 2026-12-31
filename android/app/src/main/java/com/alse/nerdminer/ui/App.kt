@@ -80,8 +80,10 @@ import com.alse.nerdminer.PoolClient
 import com.alse.nerdminer.PoolWorker
 import com.alse.nerdminer.formatDiff
 import com.alse.nerdminer.formatUptime
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 private fun requiredBlePermissions(): Array<String> =
@@ -136,10 +138,9 @@ fun NerdMinerApp(ble: BleClient) {
     var httpConnected by remember { mutableStateOf(false) }
     var httpStats by remember { mutableStateOf<MinerStats?>(null) }
     var httpError by remember { mutableStateOf<String?>(null) }
-    var httpScanning by remember { mutableStateOf(false) }
+    var httpAutoScan by remember { mutableStateOf(false) }
     var httpFound by remember { mutableStateOf<List<HttpMinerClient.FoundCard>>(emptyList()) }
     val httpScope = rememberCoroutineScope()
-    val httpFoundLatest = rememberUpdatedState(httpFound)
 
     LaunchedEffect(httpConnected) {
         if (!httpConnected) return@LaunchedEffect
@@ -155,15 +156,38 @@ fun NerdMinerApp(ble: BleClient) {
         }
     }
 
-    // Bulunan kartlar listesi canlı kalsın: 3 saniyede bir /stats yenilenir.
-    LaunchedEffect(httpConnected, httpScanning) {
-        if (httpConnected || httpScanning) return@LaunchedEffect
+    // WiFi taraması: "Tara"ya basıldıktan sonra kart bulunsa bile arka planda
+    // sürekli devam eder. Her geçişte bulunan kartlar listeye eklenir/güncellenir;
+    // bu geçişte yanıt vermeyenler 3 geçiş üst üste kaybolursa çevrimdışı işaretlenir.
+    LaunchedEffect(httpConnected, httpAutoScan) {
+        if (httpConnected || !httpAutoScan) return@LaunchedEffect
+        val misses = HashMap<String, Int>()
         while (true) {
-            delay(3000)
-            val cur = httpFoundLatest.value
-            if (!httpConnected && !httpScanning && cur.isNotEmpty()) {
-                httpFound = HttpMinerClient.refreshFound(cur)
+            val seen = java.util.concurrent.ConcurrentHashMap<String, HttpMinerClient.FoundCard>()
+            httpFound.forEach { seen[it.ip] = it }
+            val fresh = HttpMinerClient.scanOnce(
+                timeoutMs = 3000,
+                concurrency = 128,
+            ) { card ->
+                seen[card.ip] = card
+                withContext(Dispatchers.Main) {
+                    httpFound = seen.values.sortedWith(HttpMinerClient.CARD_ORDER)
+                }
             }
+            val freshIps = fresh.map { it.ip }.toSet()
+            withContext(Dispatchers.Main) {
+                httpFound = seen.values.map { c ->
+                    if (c.ip in freshIps) {
+                        misses.remove(c.ip)
+                        c.copy(online = true)
+                    } else {
+                        val m = (misses[c.ip] ?: 0) + 1
+                        misses[c.ip] = m
+                        if (m >= 3) c.copy(online = false) else c
+                    }
+                }.sortedWith(HttpMinerClient.CARD_ORDER)
+            }
+            delay(400)
         }
     }
 
@@ -267,29 +291,20 @@ fun NerdMinerApp(ble: BleClient) {
                     } else {
                         WifiScreen(
                             httpError = httpError,
-                            httpScanning = httpScanning,
+                            httpScanning = httpAutoScan,
                             httpFound = httpFound,
                             onHttpSelect = { ip ->
                                 httpIp = ip
                                 prefs.edit().putString("http_ip", ip).apply()
+                                httpAutoScan = false
                                 httpFound = emptyList()
                                 httpError = null
                                 httpConnected = true
                             },
                             onHttpAutoFind = {
-                                if (!httpScanning) {
-                                    httpScanning = true
-                                    httpError = null
-                                    httpFound = emptyList()
-                                    httpScope.launch {
-                                        val found = HttpMinerClient.scanLocalSubnet()
-                                        httpScanning = false
-                                        httpFound = found
-                                        if (found.isEmpty()) {
-                                            httpError = "Ağda kart bulunamadı. Kart açık ve aynı WiFi'de mi?"
-                                        }
-                                    }
-                                }
+                                // Sürekli taramayı başlat (kart bulsa bile arka planda devam eder)
+                                httpError = null
+                                httpAutoScan = true
                             },
                         )
                     }
@@ -395,7 +410,7 @@ private fun WifiScreen(
                 if (httpScanning) {
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        "Ağdaki kartlar aranıyor…",
+                        "Sürekli taranıyor (yeni kartlar eklenir)",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -522,7 +537,7 @@ private fun BleDeviceCard(device: BleDevice, onConnect: (BleDevice) -> Unit) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Ad: ${device.name}",
+                        device.model.ifBlank { device.name },
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
                         maxLines = 1,

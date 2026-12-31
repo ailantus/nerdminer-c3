@@ -62,7 +62,7 @@ static String http_stats_json() {
   json += ",\"ssid\":\""; json += ssid; json += "\"";
   json += ",\"rssi\":"; json += (int)s.rssi;
   json += ",\"ip\":\""; json += s.ip; json += "\"";
-  json += ",\"name\":\"" BLE_DEVICE_NAME "\"";
+  json += ",\"name\":\"" DEVICE_MODEL "\"";
   json += ",\"fw\":\"" FW_VERSION "\"";
   json += ",\"chip\":\"ESP8266\"";
   json += ",\"mac\":\""; json += mac; json += "\"";
@@ -361,7 +361,7 @@ static void send_stats(double hashrateKh) {
       (unsigned)s.templates, (unsigned long long)(s.hashes / 1000ULL),
       (unsigned long long)(s.hashes / 1000000ULL), (unsigned)s.uptimeSec,
       (unsigned)miner_state(), pool, g_config.btcAddress, g_config.wifiSsid, (int)s.rssi, s.ip,
-      BLE_DEVICE_NAME, FW_VERSION, ESP.getChipModel(), mac, g_runtimeMining ? 1 : 0,
+      DEVICE_MODEL, FW_VERSION, ESP.getChipModel(), mac, g_runtimeMining ? 1 : 0,
       stratum_connected() ? 1 : 0, s.difficulty, (unsigned)s.rejects, (unsigned)s.blocks,
       (unsigned)ESP.getFreeHeap(), (double)s.temperature);
 
@@ -404,7 +404,7 @@ static String http_stats_json32() {
   json += ",\"ssid\":\""; json += g_config.wifiSsid; json += "\"";
   json += ",\"rssi\":"; json += (int)s.rssi;
   json += ",\"ip\":\""; json += s.ip; json += "\"";
-  json += ",\"name\":\"" BLE_DEVICE_NAME "\"";
+  json += ",\"name\":\"" DEVICE_MODEL "\"";
   json += ",\"fw\":\"" FW_VERSION "\"";
   json += ",\"chip\":\""; json += ESP.getChipModel(); json += "\"";
   json += ",\"mac\":\""; json += mac; json += "\"";
@@ -567,7 +567,8 @@ static uint32_t current_adv_ip() {
 
 static void set_adv_flags(uint8_t flags, uint32_t ip) {
   // Reklam verisi (manufacturer data, company id 0xFFFF):
-  //   'N','M', protokol=2, bayraklar, IP(4 bayt), fw major, minor, patch
+  //   'N','M', protokol=3, bayraklar, IP(4 bayt), fw major, minor, patch, model kodu
+  // model kodu: 1=ESP32, 2=ESP32-C3, 3=ESP8266
   uint8_t fwMajor = 0, fwMinor = 0, fwPatch = 0;
   sscanf(FW_VERSION, "%hhu.%hhu.%hhu", &fwMajor, &fwMinor, &fwPatch);
 
@@ -576,7 +577,7 @@ static void set_adv_flags(uint8_t flags, uint32_t ip) {
   md.push_back((char)0xFF);
   md.push_back('N');
   md.push_back('M');
-  md.push_back((char)2); // protokol sürümü
+  md.push_back((char)3); // protokol sürümü
   md.push_back((char)flags);
   md.push_back((char)((ip >> 24) & 0xFF));
   md.push_back((char)((ip >> 16) & 0xFF));
@@ -585,6 +586,7 @@ static void set_adv_flags(uint8_t flags, uint32_t ip) {
   md.push_back((char)fwMajor);
   md.push_back((char)fwMinor);
   md.push_back((char)fwPatch);
+  md.push_back((char)DEVICE_MODEL_CODE);
   s_adv->setManufacturerData(md);
 }
 

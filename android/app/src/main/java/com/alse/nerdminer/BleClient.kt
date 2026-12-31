@@ -40,6 +40,7 @@ data class BleDevice(
     val configured: Boolean? = null,
     val ip: String = "",
     val firmware: String = "",
+    val model: String = "",
 )
 
 sealed interface BleState {
@@ -97,6 +98,7 @@ class BleClient(context: Context) {
             var configured: Boolean? = null
             var ip = ""
             var firmware = ""
+            var model = ""
             if (mfg != null && mfg.size >= 4 && mfg[0] == 'N'.code.toByte() &&
                 mfg[1] == 'M'.code.toByte()
             ) {
@@ -117,6 +119,15 @@ class BleClient(context: Context) {
                     if ((a or b or c or d) != 0) ip = "$a.$b.$c.$d"
                     firmware = "${mfg[8].toInt() and 0xff}.${mfg[9].toInt() and 0xff}.${mfg[10].toInt() and 0xff}"
                 }
+                if (proto >= 3 && mfg.size >= 12) {
+                    // model kodu: 1=ESP32, 2=ESP32-C3, 3=ESP8266
+                    model = when (mfg[11].toInt() and 0xff) {
+                        1 -> "ESP32"
+                        2 -> "ESP32-C3"
+                        3 -> "ESP8266"
+                        else -> ""
+                    }
+                }
             }
 
             val old = _devices.value.firstOrNull { it.address == result.device.address }
@@ -133,6 +144,7 @@ class BleClient(context: Context) {
                 configured = configured,
                 ip = ip,
                 firmware = firmware,
+                model = model,
             )
             // Sıralama sabit kalsın: MAC adresine göre artan sıra.
             // (RSSI/son görülme gibi değişen değerlere göre sıralamak listeyi sürekli zıplatıyordu.)

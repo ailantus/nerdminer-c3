@@ -100,7 +100,7 @@ ESP32, ESP32-C3 ve ESP8266 firmware'leri aynı HTTP uçlarını sunar (`http://<
 
 Android uygulaması **Firmware** sekmesindeki OTA kartı:
 - Firmware kaynağı seçilebilir: **Otomatik** (kartın çipine göre gömülü imaj), **ESP32**, **ESP32-C3**, **ESP8266**, **GitHub** (depodaki `firmware/bin/` dosyasını indirir) veya **Dosya** (telefondan `.bin`).
-- "Ağda Ara" ile yerel ağdaki kartlar listelenir; kart seçilince IP dolar ve kartın çipi + yüklü yazılım sürümü (`v1.2.0`) gösterilir.
+- "Ağda Ara" ile yerel ağdaki kartlar listelenir; kart seçilince IP dolar ve kartın çipi + yüklü yazılım sürümü (`v1.3.0`) gösterilir.
 - USB-OTG kartında da gömülü ESP32 / ESP32-C3 / ESP8266 imajları seçilebilir (offset otomatik: 0x10000 veya ESP8266 için 0x0).
 
 OTA için ESP32/ESP32-C3 partition tablosu `partitions.csv`: `ota_0` @ 0x10000 (1.9 MB) ve `ota_1` @ 0x1F0000 (1.9 MB). ESP8266 kendi eboot düzenini kullanır. OTA sonrası NVS ayarları (WiFi/cüzdan/havuz) korunur.
@@ -109,21 +109,24 @@ OTA için ESP32/ESP32-C3 partition tablosu `partitions.csv`: `ota_0` @ 0x10000 (
 
 Manufacturer data (company id `0xFFFF`):
 
-    'N','M', protokol=2, bayraklar, IP(4 bayt), fw major, fw minor, fw patch
+    'N','M', protokol=3, bayraklar, IP(4 bayt), fw major, fw minor, fw patch, model kodu
 
 - bayraklar: bit0 madencilik+havuz, bit1 havuz, bit2 WiFi, bit3 cüzdan ayarlı
 - IP: WiFi bağlıysa 4 bayt (örn. `192.168.1.39` = `C0 A8 01 27`), değilse `0.0.0.0`
-- örnek: `4E 4D 02 0F C0 A8 01 27 01 02 00` → NerdMiner-C3, v1.2.0, IP 192.168.1.39, havuz bağlı
-- Android uygulaması BLE sekmesindeki kısa kartlarda Ad, IP, MAC, durum ve RSSI gösterir; karta dokununca bağlanıp canlı istatistik ekranını açar.
+- model kodu: 1=ESP32, 2=ESP32-C3, 3=ESP8266
+- örnek: `4E 4D 03 0F C0 A8 01 B1 01 03 00 02` → ESP32-C3, v1.3.0, IP 192.168.1.177, havuz bağlı
+- Android uygulaması BLE sekmesindeki kısa kartlarda model adı, IP, MAC, durum ve RSSI gösterir; karta dokununca bağlanıp canlı istatistik ekranını açar.
+- `/stats` JSON'undaki `name` alanı da kart modelini verir (`ESP32`, `ESP32-C3`, `ESP8266`).
+- Uygulamadaki WiFi taraması ("Tara") kart bulunsa bile arka planda sürekli devam eder; her geçişte bulunan yeni kartlar listeye eklenir.
 
 ## Derlenmiş dosyalar (`firmware/bin/`)
 
 | Dosya | Kart | Adres |
 |---|---|---|
-| `nerdminer-c3-firmware-v1.2.0.bin` | ESP32-C3 Super Mini | `0x10000` (önce `esp32c3-bootloader.bin` @ `0x0`, `esp32c3-partitions.bin` @ `0x8000`) |
-| `nerdminer-esp32-firmware-v1.2.0.bin` | Klasik ESP32 (CP210x/CH340) | `0x10000` |
-| `nerdminer-esp8266-firmware-v1.2.0.bin` | ESP8266 / NodeMCU | `0x0` |
-| `nerdminer-app-v1.2.apk` | Android uygulaması | — |
+| `nerdminer-c3-firmware-v1.3.0.bin` | ESP32-C3 Super Mini | `0x10000` (önce `esp32c3-bootloader.bin` @ `0x0`, `esp32c3-partitions.bin` @ `0x8000`) |
+| `nerdminer-esp32-firmware-v1.3.0.bin` | Klasik ESP32 (CP210x/CH340) | `0x10000` |
+| `nerdminer-esp8266-firmware-v1.3.0.bin` | ESP8266 / NodeMCU | `0x0` |
+| `nerdminer-app-v1.3.apk` | Android uygulaması | — |
 
 Sağlama toplamları: `firmware/bin/SHA256SUMS.txt`
 

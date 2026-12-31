@@ -5,8 +5,20 @@
 
 #include "target.h"
 
-#define FW_VERSION "1.2.0"
+#define FW_VERSION "1.3.0"
 #define BLE_DEVICE_NAME "NerdMiner-C3"
+
+// Kart modeli (uygulamada isim olarak gösterilir)
+#if defined(CONFIG_IDF_TARGET_ESP32C3) || defined(ESP32C3)
+#define DEVICE_MODEL "ESP32-C3"
+#define DEVICE_MODEL_CODE 2
+#elif defined(CONFIG_IDF_TARGET_ESP32)
+#define DEVICE_MODEL "ESP32"
+#define DEVICE_MODEL_CODE 1
+#else
+#define DEVICE_MODEL "ESP8266"
+#define DEVICE_MODEL_CODE 3
+#endif
 
 // Pinler hedefe göre: ESP32-C3 SuperMini adresli RGB (WS2812) + buton,
 // klasik ESP32 devkit düz LED + BOOT butonu. Build bayrağıyla ezilebilir.

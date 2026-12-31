@@ -61,9 +61,9 @@ object HttpMinerClient {
 
     /** Çip adına göre GitHub'daki firmware dosyası / tam adresi. */
     fun githubFileForChip(chip: String): String = when {
-        chip.contains("ESP8266", ignoreCase = true) -> "nerdminer-esp8266-firmware-v1.2.0.bin"
-        chip.contains("C3", ignoreCase = true) -> "nerdminer-c3-firmware-v1.2.0.bin"
-        else -> "nerdminer-esp32-firmware-v1.2.0.bin"
+        chip.contains("ESP8266", ignoreCase = true) -> "nerdminer-esp8266-firmware-v1.3.0.bin"
+        chip.contains("C3", ignoreCase = true) -> "nerdminer-c3-firmware-v1.3.0.bin"
+        else -> "nerdminer-esp32-firmware-v1.3.0.bin"
     }
 
     fun githubUrlForChip(chip: String): String = GITHUB_RAW_FIRMWARE_BASE + githubFileForChip(chip)
@@ -285,43 +285,55 @@ object HttpMinerClient {
         return null
     }
 
+    /** Bulunan kartlar için sabit sıralama: MAC adresi (yoksa IP) artan. */
+    val CARD_ORDER: Comparator<FoundCard> =
+        compareBy<FoundCard> { it.stats.mac.uppercase().ifEmpty { it.ip } }.thenBy { it.ip }
+
     /**
-     * Yerel /24 ağını tarar; /stats yanıtı veren tüm NerdMiner kartlarını
-     * (IP + o anki istatistik) liste olarak döner.
-     * İki geçişlidir: ilk geçişte yanıt vermeyen adresler, yavaş/gecikmeli
-     * yanıt veren kartları yakalamak için daha uzun zaman aşımıyla tekrar denenir.
+     * Tek geçiş tarama: yerel /24 ağındaki adreslere HTTP /stats dener.
+     * Bulunan her kart [onFound] ile hemen bildirilir (listeye anında eklenebilir).
      */
-    suspend fun scanLocalSubnet(): List<FoundCard> = withContext(Dispatchers.IO) {
+    suspend fun scanOnce(
+        timeoutMs: Int = 1500,
+        concurrency: Int = 96,
+        hosts: List<Int> = (1..254).toList(),
+        onFound: suspend (FoundCard) -> Unit = {},
+    ): List<FoundCard> = withContext(Dispatchers.IO) {
         val local = localIpv4() ?: return@withContext emptyList()
         val prefix = local.substringBeforeLast(".") + "."
-        val semaphore = Semaphore(64)
+        val semaphore = Semaphore(concurrency)
+        val found = java.util.Collections.synchronizedList(ArrayList<FoundCard>())
 
-        suspend fun probeHost(host: Int, timeoutMs: Int): FoundCard? {
-            val ip = prefix + host
-            val stats = fetchStats(ip, timeoutMs = timeoutMs) ?: return null
-            if (stats.chip.isEmpty() && stats.mac.isEmpty()) return null
-            return FoundCard(ip = ip, stats = stats, online = true)
-        }
-
-        suspend fun pass(hosts: List<Int>, timeoutMs: Int): List<FoundCard> =
-            hosts.map { host ->
-                async {
-                    semaphore.withPermit { probeHost(host, timeoutMs) }
+        hosts.map { host ->
+            async {
+                semaphore.withPermit {
+                    val ip = prefix + host
+                    val stats = fetchStats(ip, timeoutMs = timeoutMs) ?: return@withPermit
+                    if (stats.chip.isEmpty() && stats.mac.isEmpty()) return@withPermit
+                    val card = FoundCard(ip = ip, stats = stats, online = true)
+                    found.add(card)
+                    try {
+                        onFound(card)
+                    } catch (_: Exception) {
+                    }
                 }
-            }.awaitAll().filterNotNull()
+            }
+        }.awaitAll()
 
-        // 1. geçiş: tüm /24
-        val first = pass((1..254).toList(), 5000)
-        // 2. geçiş: bulunamayanlar için daha uzun zaman aşımıyla tekrar
+        found.sortedWith(CARD_ORDER)
+    }
+
+    /**
+     * Tek seferlik tam tarama (iki geçişli): ilk geçişte yanıt vermeyen adresler
+     * daha uzun zaman aşımıyla tekrar denenir. Firmware sekmesindeki "Ağda Ara" kullanır.
+     */
+    suspend fun scanLocalSubnet(): List<FoundCard> = withContext(Dispatchers.IO) {
+        val first = scanOnce(timeoutMs = 4000, concurrency = 64)
         val foundHosts = first.mapNotNull { it.ip.substringAfterLast(".").toIntOrNull() }.toSet()
         val missed = (1..254).filter { it !in foundHosts }
-        val second = pass(missed, 8000)
-
-        // Sıralama sabit kalsın: MAC adresine göre artan sıra (MAC yoksa IP).
-        (first + second).distinctBy { it.ip }.sortedWith(
-            compareBy<FoundCard> { it.stats.mac.uppercase().ifEmpty { it.ip } }
-                .thenBy { it.ip }
-        )
+        if (missed.isEmpty()) return@withContext first
+        val second = scanOnce(timeoutMs = 6000, concurrency = 64, hosts = missed)
+        (first + second).distinctBy { it.ip }.sortedWith(CARD_ORDER)
     }
 
     /**
