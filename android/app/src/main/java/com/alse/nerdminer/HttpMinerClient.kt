@@ -263,26 +263,39 @@ object HttpMinerClient {
         }
     }
 
-    /** Telefonun kendi IPv4 adresi (örn. 192.168.1.118). */
+    /**
+     * Telefonun yerel IPv4 adresi. WiFi (wlan*) arayüzü öncelikli; mobil veri
+     * (rmnet/ccmni), VPN (tun/ppp) ve dummy arayüzler atlanır. 192.168.x.x
+     * adresleri tercih edilir.
+     */
     fun localIpv4(): String? {
         val ifs = NetworkInterface.getNetworkInterfaces() ?: return null
+        var best: String? = null
+        var bestScore = -1
         for (iface in ifs) {
             if (!iface.isUp || iface.isLoopback) continue
+            val name = (iface.name ?: "").lowercase()
+            if (name.startsWith("rmnet") || name.startsWith("ccmni") ||
+                name.startsWith("tun") || name.startsWith("ppp") ||
+                name.startsWith("dummy") || name.startsWith("p2p") ||
+                name.startsWith("v4-") || name.startsWith("clat")
+            ) continue
             for (addr in iface.inetAddresses) {
-                if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                    val h = addr.hostAddress ?: continue
-                    if (h.startsWith("192.168.") || h.startsWith("10.") ||
-                        h.startsWith("172.16.") || h.startsWith("172.17.") ||
-                        h.startsWith("172.18.") || h.startsWith("172.19.") ||
-                        h.startsWith("172.2") || h.startsWith("172.30.") ||
-                        h.startsWith("172.31.")
-                    ) {
-                        return h
-                    }
+                if (addr !is Inet4Address || addr.isLoopbackAddress) continue
+                val h = addr.hostAddress ?: continue
+                var score = 0
+                if (name.startsWith("wlan")) score += 100
+                if (h.startsWith("192.168.")) score += 50
+                else if (h.startsWith("10.")) score += 10
+                else if (h.startsWith("172.")) score += 5
+                else continue
+                if (score > bestScore) {
+                    bestScore = score
+                    best = h
                 }
             }
         }
-        return null
+        return best
     }
 
     /** Bulunan kartlar için sabit sıralama: MAC adresi (yoksa IP) artan. */

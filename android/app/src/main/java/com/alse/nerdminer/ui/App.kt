@@ -166,8 +166,8 @@ fun NerdMinerApp(ble: BleClient) {
             val seen = java.util.concurrent.ConcurrentHashMap<String, HttpMinerClient.FoundCard>()
             httpFound.forEach { seen[it.ip] = it }
             val fresh = HttpMinerClient.scanOnce(
-                timeoutMs = 3000,
-                concurrency = 128,
+                timeoutMs = 5000,
+                concurrency = 64,
             ) { card ->
                 seen[card.ip] = card
                 withContext(Dispatchers.Main) {
