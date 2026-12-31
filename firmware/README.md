@@ -113,7 +113,7 @@ python3 tools/configure.py --ssid EvWiFi --addr bc1q...
 ```json
 {"hr":10.4,"sh":2,"vd":1,"bd":0.42,"tm":37,"kh":123456,"mh":3,"up":3600,
  "state":2,"pool":"54.215.229.72:3333","addr":"bc1q...",
- "ssid":"EvWiFi","rssi":-60,"ip":"192.168.1.20","fw":"1.0.0",
+ "ssid":"EvWiFi","rssi":-60,"ip":"192.168.1.20","fw":"1.1.0",
  "chip":"ESP32-C3","mac":"68:EE:8F:90:5A:48","mn":1,"pc":1,"pd":0.001,
  "rj":0,"bl":0,"hp":120000,"t":41.5}
 ```

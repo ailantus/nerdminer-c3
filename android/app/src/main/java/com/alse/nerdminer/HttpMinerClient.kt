@@ -61,9 +61,9 @@ object HttpMinerClient {
 
     /** Çip adına göre GitHub'daki firmware dosyası / tam adresi. */
     fun githubFileForChip(chip: String): String = when {
-        chip.contains("ESP8266", ignoreCase = true) -> "nerdminer-esp8266-firmware-v1.0.0.bin"
-        chip.contains("C3", ignoreCase = true) -> "nerdminer-c3-firmware-v1.0.0.bin"
-        else -> "nerdminer-esp32-firmware-v1.0.0.bin"
+        chip.contains("ESP8266", ignoreCase = true) -> "nerdminer-esp8266-firmware-v1.1.0.bin"
+        chip.contains("C3", ignoreCase = true) -> "nerdminer-c3-firmware-v1.1.0.bin"
+        else -> "nerdminer-esp32-firmware-v1.1.0.bin"
     }
 
     fun githubUrlForChip(chip: String): String = GITHUB_RAW_FIRMWARE_BASE + githubFileForChip(chip)

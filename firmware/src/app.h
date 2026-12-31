@@ -5,7 +5,7 @@
 
 #include "target.h"
 
-#define FW_VERSION "1.0.0"
+#define FW_VERSION "1.1.0"
 #define BLE_DEVICE_NAME "NerdMiner-C3"
 
 // Pinler hedefe göre: ESP32-C3 SuperMini adresli RGB (WS2812) + buton,
